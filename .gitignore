@@ -1,0 +1,8 @@
+# Source downloads and generated data: rebuilt by tools/, never committed
+# (the timetable feed states no licence, so it must not be redistributed here)
+data/
+node_modules/
+.venv/
+__pycache__/
+*.log
+.env*
