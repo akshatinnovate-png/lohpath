@@ -21,3 +21,7 @@ Building the all-India dataset. There is no app to run yet.
 | Station cross-check | prasenjit-27/Indian-Railway-Data | MIT |
 
 Not affiliated with Indian Railways, CRIS or IRCTC.
+
+## Licence
+
+The code is MIT licensed. The data above is not covered by it and keeps its own terms.
