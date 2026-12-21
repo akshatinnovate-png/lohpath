@@ -18,7 +18,11 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0b1526', title: 'Lohpath', show: false, autoHideMenuBar: true,
     icon: join(here, 'build', 'icon.png'), webPreferences: { contextIsolation: true, sandbox: true } });
-  win.once('ready-to-show', () => win.show());
+  const smoke = process.env.LOHPATH_SMOKE; // automated check: load hidden, report what the page shows, quit
+  if (smoke) win.webContents.once('did-finish-load', () => setTimeout(async () => {
+    const r = await win.webContents.executeJavaScript(`JSON.stringify({ count: document.querySelector('#count')?.textContent, trains: window.__lohpath?.net?.trains.length, map: !!window.__lohpath?.map?.loaded() })`).catch(e => String(e));
+    process.stdout.write('SMOKE ' + r + '\n'); app.exit(0); }, +smoke || 15000));
+  else win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) e.preventDefault(); });
   win.webContents.on('before-input-event', (e, i) => { if (i.key === 'F11' && i.type === 'keyDown') win.setFullScreen(!win.isFullScreen()); if (i.key === 'F12' && i.type === 'keyDown') win.webContents.toggleDevTools(); });

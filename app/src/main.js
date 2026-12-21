@@ -3,6 +3,8 @@ import { Network, fmtTime, dayOf, istParts, metres, DAY } from './sim.js';
 import { createMap } from './map.js';
 import { CLASSES, cls } from './classes.js';
 import { suggest, Tracker } from './onboard.js';
+import { LiveFeed } from './live.js';
+import { createUi, prettyName } from './ui.js';
 import './styles.css';
 
 const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -28,7 +30,6 @@ const S = {
   clock: { live: true, base: Date.now(), at: Date.now(), rate: 1, paused: false },
   hidden: new Set(JSON.parse(localStorage.getItem('hidden') || '["parcel"]')),
   sel: null, follow: false, station: null, tab: 'stops',
-  live: new Map(),             // no -> { at, delay, src, raw }
   settings: {}, onboard: null, // { tracker, no }
   gpsFix: null, gpsStatus: 'off',
 };
@@ -36,18 +37,21 @@ const now = () => { const c = S.clock; return c.live ? Date.now() : c.paused ? c
 const setClock = o => { const t = now(); Object.assign(S.clock, { at: t, base: Date.now() }, o); };
 
 let net, M, pack;
-const savedDelays = JSON.parse(localStorage.getItem('delays') || '{}');
+let live, ui;
 
 async function boot() {
   pack = await loadPack();
   net = new Network(pack);
-  for (const [no, d] of Object.entries(savedDelays)) if (Date.now() - d.at < 12 * 3600e3) net.delay.set(no, d);
-  M = createMap($('#map'), pack, { onTrain: no => select(no), onStation: code => showStation(code), onMove: () => {} });
+  live = new LiveFeed({ api, net, onUpdate: no => { lastFull = 0; if (no === S.sel) renderTrain(true); } });
+  M = createMap($('#map'), pack, { onTrain: no => no ? select(no) : S.sel && ui.openSheet(S.sel), onStation: code => showStation(code), onMove: () => {} });
   $('#attrib').innerHTML = '© OpenStreetMap contributors · Borders: DataMeet / Survey of India · Terrain: Mapzen · <a href="#" id="about" style="color:#7fb2ff">About</a>';
   $('#about').onclick = e => { e.preventDefault(); about(); };
   S.settings = await api('api/settings').catch(() => ({}));
-  wire(); M.map.on('load', () => { tick(); setInterval(tick, 250); });
-  gpsStream();
+  ui = createUi({ net, now, stateOf, live, onboard: () => S.onboard, open3d, deselect, running: () => running,
+    toggleFollow: () => { S.follow = !S.follow; }, isFollow: () => S.follow, renderDetails: renderTrain });
+  wire(); tick(); setInterval(tick, 250); // the clock runs even before the map has drawn (or while it is hidden behind 3D)
+  M.map.on('load', () => { lastFull = 0; tick(); });
+  gpsStream(); setInterval(liveStep, 1000);
   if (location.hash.startsWith('#train=')) select(location.hash.slice(7));
 }
 
@@ -65,14 +69,16 @@ function tick() {
     if (own && s.t.no === S.onboard.no) s = own;
     const hide = S.hidden.has(s.t.cls) && s.t.no !== S.sel; if (hide) continue; shown++;
     feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
-      properties: { no: s.t.no, cls: CLASSES[s.t.cls] ? s.t.cls : 'express', hd: s.hd, sel: s.t.no === S.sel, kmh: `≈${Math.round(s.v)} km/h`, z: s.phase === 'run' ? 1 : 0, dim: s.phase !== 'run' && s.t.no !== S.sel } });
+      properties: { no: s.t.no, cls: CLASSES[s.t.cls] ? s.t.cls : 'express', color: cls(s.t.cls).color, hd: s.hd, sel: s.t.no === S.sel, kmh: `~${Math.round(s.v)} km/h`, z: s.phase === 'run' ? 1 : 0, dim: s.phase !== 'run' && s.t.no !== S.sel } });
   }
   if (own && !running.some(s => s.t.no === own.t.no)) feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [own.lon, own.lat] }, properties: { no: own.t.no, cls: own.t.cls, hd: own.hd, sel: own.t.no === S.sel, kmh: `${Math.round(own.v)} km/h`, z: 2 } });
   M.setTrains({ type: 'FeatureCollection', features: feats });
   M.setMe(S.gpsFix && S.onboard ? [S.gpsFix.lon, S.gpsFix.lat] : null);
   $('#count').textContent = `${shown.toLocaleString('en-IN')} trains ${S.clock.live ? 'now' : 'at ' + fmtTime(p.sec)}`;
-  $('#liveDot').className = 'dot' + (S.settings.offline ? ' off' : S.live.size ? '' : ' sched');
-  if (S.sel) renderTrain(false);
+  $('#liveDot').className = 'dot' + (S.settings.offline ? ' off' : live.rec.size ? '' : ' sched');
+  $('#liveDot').title = liveTitle();
+  if (S.sel) { renderTrain(false); const s = stateOf(S.sel); M.setSelected(s ? [s.lon, s.lat] : null); }
+  ui.update(false); $('#sh-time').textContent = fmtTime(p.sec);
   if (S.follow && S.sel) { const s = stateOf(S.sel); if (s) M.map.easeTo({ center: [s.lon, s.lat], duration: 240, easing: x => x }); }
   view3d?.update?.(t);
 }
@@ -88,7 +94,7 @@ function search(q) {
   const t = now();
   out.innerHTML = [...St.slice(0, 4).map(([, s]) => `<div class="res" data-s="${s.code}"><span class="no">${esc(s.code)}</span><div><div>${esc(s.name)}</div><div class="meta">Station · ${s.n} trains${s.state ? ' · ' + esc(s.state) : ''}</div></div></div>`),
     ...T.slice(0, 12).map(([, x]) => { const st = net.state(x, t); const c = cls(x.cls);
-      return `<div class="res" data-t="${x.no}"><span class="no">${x.no}</span><div style="flex:1"><div>${esc(x.name)}</div><div class="meta">${esc(net.stations[x.st[0]].name)} → ${esc(net.stations[x.st.at(-1)].name)}${st ? ' · running' : ''}</div></div><span class="badge" style="background:${c.color}">${c.label}</span></div>`; })].join('')
+      return `<div class="res" data-t="${x.no}"><span class="no">${x.no}</span><div style="flex:1"><div>${esc(prettyName(x.name))}</div><div class="meta">${esc(net.stations[x.st[0]].name)} → ${esc(net.stations[x.st.at(-1)].name)}${st ? ' · running' : ''}</div></div><span class="badge" style="background:${c.color}">${c.label}</span></div>`; })].join('')
     || '<div class="note" style="padding:12px 16px">No trains or stations match.</div>';
 }
 
@@ -99,8 +105,13 @@ function select(no, { fly = true } = {}) {
   history.replaceState(null, '', `#train=${no}`);
   const s = stateOf(no);
   drawRoute(t, s);
-  if (fly) { if (s) M.map.flyTo({ center: [s.lon, s.lat], zoom: Math.max(M.map.getZoom(), 7.5), duration: 1200 }); else fitRoute(t); }
-  renderTrain(true); pollLive(no);
+  // cinematic approach: swoop down and tilt toward the train, looking along its direction of travel
+  if (fly) { if (s) M.map.flyTo({ center: [s.lon, s.lat], zoom: 12.6, pitch: 56, bearing: (s.hd + 330) % 360, duration: 3600, curve: 1.7, essential: true, padding: { bottom: 220, top: 0, left: 0, right: 0 } }); else fitRoute(t); }
+  renderTrain(true); ui.showTrain(no);
+}
+function deselect() {
+  S.sel = null; S.follow = false; $('#detail').innerHTML = ''; M.setRoute({ type: 'FeatureCollection', features: [] }); M.setSelected(null); history.replaceState(null, '', '#'); lastSeg = -1;
+  ui.hideTrain(); M.map.easeTo({ pitch: 0, bearing: 0, zoom: Math.min(M.map.getZoom(), 7), duration: 1600, padding: { bottom: 0, top: 0, left: 0, right: 0 } });
 }
 function fitRoute(t) { const ll = [...t.st].map(i => [net.stations[i].lon, net.stations[i].lat]); const lo = ll.map(p => p[0]), la = ll.map(p => p[1]);
   M.map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: { left: 420, right: 60, top: 80, bottom: 60 }, duration: 1000 }); }
@@ -115,12 +126,12 @@ const delayTxt = d => d == null ? '' : Math.abs(d) < 1 ? 'On time' : d > 0 ? `+$
 let lastSeg = -1;
 function renderTrain(full) {
   const t = net.byNo.get(S.sel), s = stateOf(S.sel), c = cls(t.cls), from = net.stations[t.st[0]], to = net.stations[t.st.at(-1)];
-  const total = net.routeLen(t), done = s ? net.along(s) : 0, pct = Math.min(100, 100 * done / total), live = S.live.get(t.no);
+  const total = net.routeLen(t), done = s ? net.along(s) : 0, pct = Math.min(100, 100 * done / total), lv = live.fresh(t.no, 3 * 3600e3), lvRun = lv && (!lv.run || lv.run === s?.run) ? lv : null;
   if (s && s.seg !== lastSeg) { lastSeg = s.seg; drawRoute(t, s); }
   const next = s ? net.stations[t.st[s.next]] : null, nextT = s ? t.arr[s.next] + (s.delay || 0) * 60 : 0;
   const runStart = s ? s.run : null, onb = S.onboard?.no === t.no;
   const inMin = s ? Math.max(0, Math.round((nextT - secsIntoRun(s.run)) / 60)) : 0;
-  const delay = onb ? s?.delay : live?.delay ?? (net.delay.get(t.no)?.min);
+  const delay = onb ? s?.delay : lvRun ? lvRun.min : null;
   if (!full && $('#d-speed')) { // fast path: just the numbers
     $('#d-speed').textContent = s ? `≈${Math.round(s.v)}` : '–';
     $('#d-prog').style.width = pct + '%'; $('#d-knob').style.left = pct + '%'; $('#d-km').textContent = `${Math.round(done / 1000).toLocaleString('en-IN')} of ${Math.round(total / 1000).toLocaleString('en-IN')} km`;
@@ -133,7 +144,7 @@ function renderTrain(full) {
   <div class="dhead">
     <div class="dtop"><span><span class="badge" style="background:${c.color}">${t.no}</span> &nbsp;${s ? runDate(s.run) : ''}</span>
       <span><button id="d-share" title="Copy link">⤴</button><button id="d-close" title="Close">✕</button></span></div>
-    <div class="dname">${esc(t.name)}</div>
+    <div class="dname">${esc(prettyName(t.name))}</div>
     <div class="dline">${c.label} · runs ${days(t.days)}</div>
     <div class="ends"><span>${esc(from.name)}</span><span>→</span><span>${esc(to.name)}</span></div>
     <div class="prog"><i id="d-prog" style="width:${pct}%"></i><b id="d-knob" style="left:${pct}%"></b><s></s></div>
@@ -143,24 +154,25 @@ function renderTrain(full) {
   <div class="stats">
     <div><b id="d-speed">${s ? `≈${Math.round(s.v)}` : '–'}</b><small>km/h</small></div>
     <div><small>Next stop</small><b id="d-next" style="font-size:16px">${next ? esc(next.name) : status}</b><small id="d-eta">${next && s?.phase !== 'arrived' ? `${fmtTime(nextT)} · in ${fmtIn(inMin)}` : ''}</small></div>
-    <div><b class="${delay > 1 ? 'late' : 'ontime'}">${delay == null ? '–' : delayTxt(delay)}</b><small>${onb ? 'from GPS' : live ? 'Live report' : 'Estimate'}</small></div>
+    <div><b class="${delay > 1 ? 'late' : 'ontime'}">${delay == null ? '–' : delayTxt(delay)}</b><small>${onb ? 'from GPS' : lvRun ? 'Live report' : 'Timetable'}</small></div>
   </div>
   <div class="actions">
     <button id="d-follow" class="${S.follow ? 'on' : ''}">${S.follow ? 'Following' : 'Follow'}</button>
     <button id="d-board" class="${onb ? 'on' : ''}">${onb ? 'On board ✓' : "I'm on this train"}</button>
     <button id="d-3d" class="primary">Ride 3D</button>
   </div>
-  <div class="src">${sourceLine(t, live, onb)}</div>
-  <div class="tabs">${['stops', 'coaches', 'stats'].map(k => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${{ stops: 'Stops', coaches: 'Train & coaches', stats: 'Stats' }[k]}</button>`).join('')}</div>
-  <div class="tab">${S.tab === 'stops' ? stopsTab(t, s) : S.tab === 'coaches' ? coachesTab(t) : statsTab(t, s)}</div>`;
-  $('#d-close').onclick = () => { S.sel = null; S.follow = false; $('#detail').innerHTML = ''; M.setRoute({ type: 'FeatureCollection', features: [] }); history.replaceState(null, '', '#'); lastSeg = -1; };
+  <div class="src">${sourceLine(t, lvRun, onb)}</div>
+  <div class="tabs">${['stops', 'coaches', 'stats', 'history'].map(k => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${{ stops: 'Stops', coaches: 'Coaches', stats: 'Stats', history: 'History' }[k]}</button>`).join('')}</div>
+  <div class="tab">${S.tab === 'stops' ? stopsTab(t, s) : S.tab === 'coaches' ? coachesTab(t) : S.tab === 'history' ? ui.historyTab(t) : statsTab(t, s)}</div>`;
+  $('#d-close').onclick = () => ui.closeSheet();
   $('#d-share').onclick = () => { navigator.clipboard?.writeText(`lohpath://train/${t.no}`); toast('Link copied'); };
   $('#d-follow').onclick = () => { S.follow = !S.follow; renderTrain(true); };
   $('#d-board').onclick = () => onb ? leaveTrain() : boardTrain(t.no);
   $('#d-3d').onclick = () => open3d(t.no);
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderTrain(true); });
   document.querySelectorAll('.stop[data-s]').forEach(e => e.onclick = () => showStation(e.dataset.s));
-  if (s) { const cur = $('.stop.cur'); cur?.scrollIntoView({ block: 'center' }); }
+  const cur = $('.stop.cur'), tab = $('.tab'); if (cur && tab) tab.scrollTop = cur.offsetTop - tab.offsetTop - tab.clientHeight / 2 + 20;
+  $('#detail').scrollTop = 0;
 }
 const fmtIn = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`;
 const days = d => d === 127 ? 'daily' : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].filter((_, i) => d >> i & 1).join(', ');
@@ -174,7 +186,7 @@ function sourceLine(t, live, onb) {
   if (S.settings.offline) return 'Offline · timetable estimate';
   return S.settings.liveKey ? 'Timetable estimate · waiting for a live report' : 'Timetable estimate · add a live data key in Settings';
 }
-function gpsLine(s) { if (!s) return 'Waiting for a GPS fix…'; return s.estimating ? `No signal for ${Math.round(s.gpsAge)} s · estimating from last speed` : `Fix ${Math.round(s.gpsAge)} s ago · ${Math.round(s.offTrack)} m from track`; }
+function gpsLine(s) { if (!s?.gps) return 'Waiting for a GPS fix · showing the timetable position'; return s.estimating ? `No signal for ${Math.round(s.gpsAge)} s · estimating from last speed` : `Fix ${Math.round(s.gpsAge)} s ago · ${Math.round(s.offTrack)} m from track`; }
 function stopsTab(t, s) {
   const delay = s?.delay || 0;
   return [...t.st].map((si, i) => { const st = net.stations[si], doneI = s && (i < s.seg || (i === s.seg && s.phase === 'run') || s.phase === 'arrived'), cur = s && i === (s.phase === 'halt' ? s.seg : s.next) && s.phase !== 'arrived';
@@ -214,26 +226,29 @@ function showStation(code) {
   rows.sort((a, b) => a.when - b.when);
   $('#results').innerHTML = '';
   $('#detail').innerHTML = `<div class="dhead"><div class="dtop"><span class="badge" style="background:#475569">${st.code}</span><span><button id="d-close">✕</button></span></div>
-    <div class="dname">${esc(st.name)}</div><div class="dline">${st.n} trains a week pass through${st.state ? ' · ' + esc(st.state) : ''}${st.osm ? '' : ' · position approximate'}</div></div>
+    <div class="dname">${esc(st.name)}</div><div class="dline">${st.n} trains a week pass through${st.state ? ' · ' + esc(st.state) : ''}${st.osm ? '' : ' · position approximate'}</div><div class="acts" style="margin-top:10px"><button class="btn primary" id="st-3d">View in 3D</button></div></div>
     <div class="sect">Next 4 hours</div>${rows.slice(0, 60).map(r => { const c = cls(r.t.cls), last = r.k === r.t.st.length - 1;
       return `<div class="res" data-t="${r.t.no}"><span class="no">${fmtTime(r.at)}</span><div style="flex:1"><div>${r.t.no} ${esc(r.t.name)}</div><div class="meta">${last ? 'from ' + esc(net.stations[r.t.st[0]].name) : 'to ' + esc(net.stations[r.t.st.at(-1)].name)}${r.when < 0 ? ' · now' : ''}</div></div><span class="badge" style="background:${c.color}">${c.label}</span></div>`; }).join('') || '<div class="note">No trains in the next 4 hours.</div>'}`;
   $('#d-close').onclick = () => { S.station = null; $('#detail').innerHTML = ''; };
+  $('#st-3d').onclick = () => open3d(null, code);
   document.querySelectorAll('#detail .res').forEach(e => e.onclick = () => select(e.dataset.t));
 }
 
 // ---------- live data ----------
-async function pollLive(no) {
-  clearTimeout(pollLive.h);
-  if (S.settings.offline || !S.settings.liveKey || S.onboard?.no === no || no !== S.sel) return;
-  try {
-    const r = await api(`api/live?no=${encodeURIComponent(no)}`);
-    const d = r?.data; if (d && typeof d.delayMinutes === 'number') {
-      const rec = { at: Date.now(), delay: d.delayMinutes, src: 'RailRadar', raw: d }; S.live.set(no, rec); net.delay.set(no, { min: d.delayMinutes, at: Date.now() });
-      savedDelays[no] = { min: d.delayMinutes, at: Date.now() }; localStorage.setItem('delays', JSON.stringify(savedDelays));
-      renderTrain(true);
-    } else if (r?.error) console.info('live:', r.error);
-  } catch (e) { console.info('live failed', e); }
-  pollLive.h = setTimeout(() => pollLive(no), 90_000); // about 40 calls an hour per followed train
+function liveStep() {
+  if (!net || !S.settings.liveKey || S.settings.offline || !S.clock.live) return;
+  const focus = document.body.classList.contains('in3d') && view3d?.focus || S.sel; // in 3D the followed train comes first
+  const sel = focus && S.onboard?.no !== focus ? stateOf(focus) : null;
+  const around = (view3d?.nearby || []).map(([, m]) => stateOf(m.t.no)).filter(Boolean).map(s => ({ no: s.t.no, run: s.run }));
+  let visible = [];
+  if (!document.body.classList.contains('in3d') && M.map.getZoom() >= 6) { const b = M.map.getBounds();
+    visible = running.filter(s => s.phase === 'run' && b.contains([s.lon, s.lat])).slice(0, 400).map(s => ({ no: s.t.no, run: s.run })); }
+  live.step({ selected: sel && { no: focus, run: sel.run }, around, visible }, S.settings);
+}
+function liveTitle() {
+  if (S.settings.offline) return 'Offline';
+  if (!S.settings.liveKey) return 'Timetable only. Add a live data key in Settings.';
+  return `${live.rec.size} trains with a live report${live.usage ? ` · ${live.usage.n} requests used this month` : ''} · about ${live.perHour().toFixed(1)} requests an hour available${live.paused ? ' · ' + live.paused : ''}`;
 }
 
 // ---------- onboard (GPS only) ----------
@@ -263,11 +278,11 @@ const demo = { h: null, stop() { clearInterval(this.h); this.h = null; },
 
 // ---------- 3D ----------
 let view3d = null;
-async function open3d(no) {
+async function open3d(no, station) {
   $('#v3load').hidden = false; $('#v3').hidden = false; $('#three').hidden = false;
   const { View3D } = await import('./three/view.js');
   view3d = view3d || new View3D($('#three'), { net, pack, now, stateOf, setClock, clock: S.clock, toast, onboard: () => S.onboard });
-  document.body.classList.add('in3d'); await view3d.open(no);
+  document.body.classList.add('in3d'); await (station ? view3d.openStation(station) : view3d.open(no));
 }
 function close3d() { view3d?.close(); $('#v3').hidden = true; $('#three').hidden = true; document.body.classList.remove('in3d'); }
 
@@ -299,7 +314,8 @@ async function settingsPop(pop) {
   const st = S.settings, g = st.gps || {}, job = await api('api/offline').catch(() => ({}));
   pop.innerHTML = `<h3>Settings</h3>
     <label><input type="checkbox" id="s-off" ${st.offline ? 'checked' : ''}> Offline mode: never use the internet</label>
-    <h4>Live train data</h4><p>Optional. A RailRadar API key adds live delays for the train you open. The free plan allows 500 requests a month.</p>
+    <h4>Live train data</h4><p>Optional. A RailRadar API key adds live delays. Lohpath spreads your plan's requests over the month: first the train you open, then trains around you in 3D, then trains on screen.${live.usage ? ` Used ${live.usage.n} this month.` : ''}</p>
+    <label>Requests a month on your plan <select id="s-plan">${[[500, 'Free · 500'], [30000, 'Developer · 30,000'], [100000, 'Growth · 100,000']].map(([v, n]) => `<option value="${v}" ${+(st.livePlan || 500) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <input type="password" id="s-key" placeholder="${st.liveKey ? 'Key saved (' + esc(st.liveKey) + ')' : 'RailRadar API key'}">
     <h4>GPS for onboard mode</h4><p>Turn on your phone's hotspot and connect this PC to it. Use an Android app that shares GPS as NMEA over the network (for example "Share GPS"), then pick how it connects.</p>
     <select id="s-gk"><option value="none">Off</option><option value="tcp">Phone is a TCP server (we connect to it)</option><option value="udp">Phone sends UDP to this PC</option></select>
@@ -311,9 +327,9 @@ async function settingsPop(pop) {
     <p id="s-job">${job.running ? `Downloading ${job.done} of ${job.total}…` : job.total ? `Last download: ${job.done - job.failed} of ${job.total} tiles` : ''}</p>
     <p><button class="btn primary" id="s-save">Save</button></p>`;
   $('#s-gk').value = g.kind || 'none';
-  $('#s-save').onclick = async () => { const body = { offline: $('#s-off').checked, gps: { kind: $('#s-gk').value, host: $('#s-host').value.trim(), port: +$('#s-port').value, udpPort: +$('#s-udp').value } };
+  $('#s-save').onclick = async () => { const body = { offline: $('#s-off').checked, livePlan: +$('#s-plan').value, gps: { kind: $('#s-gk').value, host: $('#s-host').value.trim(), port: +$('#s-port').value, udpPort: +$('#s-udp').value } };
     if ($('#s-key').value.trim()) body.liveKey = $('#s-key').value.trim();
-    S.settings = await api('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); toast('Settings saved'); pop.hidden = true; if (S.sel) pollLive(S.sel); };
+    S.settings = await api('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); toast('Settings saved'); pop.hidden = true; };
   $('#s-demo').onclick = () => { if (demo.h) { demo.stop(); toast('Demo GPS stopped'); } else if (!S.sel) toast('Open a running train first'); else { demo.start(S.sel); boardTrain(S.sel); toast('Demo GPS: replaying this train with noise and tunnels'); } pop.hidden = true; };
   const dl = body => api('api/offline', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(() => { toast('Download started; it continues in the background'); pop.hidden = true; });
   $('#s-dl-india').onclick = () => dl({ bbox: [68, 6.5, 97.5, 37.2], zooms: [3, 4, 5, 6, 7, 8, 9], sources: ['terrain', 'satellite'] });
@@ -341,5 +357,5 @@ function wire() {
   window.addEventListener('hashchange', () => { if (location.hash.startsWith('#train=') && location.hash.slice(7) !== S.sel) select(location.hash.slice(7)); });
   window.lohpath?.onOpenTrain?.(no => select(no));
 }
-window.__lohpath = { S, select, open3d, close3d, get net() { return net; }, get map() { return M?.map; }, demo };
+window.__lohpath = { S, select, open3d, close3d, get view() { return view3d; }, get net() { return net; }, get map() { return M?.map; }, demo };
 boot().catch(e => { console.error(e); document.body.insertAdjacentHTML('beforeend', `<div class="toast">Could not start: ${esc(e.message)}</div>`); });

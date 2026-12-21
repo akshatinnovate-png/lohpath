@@ -17,10 +17,11 @@ export const SOURCES = {
 
 export function createServer({ root, pack, data }) {
   const tilesDir = join(data, 'tiles'), settingsFile = join(data, 'settings.json');
-  let settings = { offline: false, liveKey: '', gps: { kind: 'none', host: '192.168.43.1', port: 50000, udpPort: 10110 } };
+  let settings = { offline: false, liveKey: '', livePlan: 500, usage: { month: '', n: 0 }, gps: { kind: 'none', host: '192.168.43.1', port: 50000, udpPort: 10110 } };
   const ready = (async () => { await mkdir(tilesDir, { recursive: true }); try { settings = { ...settings, ...JSON.parse(await readFile(settingsFile, 'utf8')) }; } catch {} })();
   const gps = new GpsHub(); ready.then(() => gps.configure(settings.gps));
   const job = { running: false, done: 0, total: 0, failed: 0, bytes: 0 };
+  const saveUsage = () => writeFile(settingsFile, JSON.stringify(settings, null, 1)).catch(() => {});
   const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json' } });
 
   async function tile(src, z, x, y) {
@@ -28,9 +29,11 @@ export function createServer({ root, pack, data }) {
     const f = join(tilesDir, src, String(z), String(x), `${y}.${S.ext}`);
     try { return await readFile(f); } catch {}
     if (settings.offline) return null;
-    const r = await fetch(S.url.replace('{z}', z).replace('{x}', x).replace('{y}', y), { headers: { 'user-agent': 'Lohpath/0.1 (offline railway map)' } }).catch(() => null);
-    if (!r || !r.ok) return null;
-    const b = Buffer.from(await r.arrayBuffer()); await mkdir(join(tilesDir, src, String(z), String(x)), { recursive: true }); await writeFile(f, b);
+    // retry once; never wait more than 20 s for a tile
+    let b = null;
+    for (let k = 0; k < 2 && !b; k++) { try { const r = await fetch(S.url.replace('{z}', z).replace('{x}', x).replace('{y}', y), { headers: { 'user-agent': 'Lohpath/0.1 (offline railway map)' }, signal: AbortSignal.timeout(10000) });
+      if (r.ok) b = Buffer.from(await r.arrayBuffer()); else if (r.status === 404) return null; } catch {} }
+    if (!b) return null; await mkdir(join(tilesDir, src, String(z), String(x)), { recursive: true }); await writeFile(f, b);
     return b;
   }
   // Pre-download tiles inside a bounding box, two at a time to be polite to the tile servers
@@ -53,15 +56,20 @@ export function createServer({ root, pack, data }) {
       return b ? new Response(b, { headers: { 'content-type': TYPES['.' + SOURCES[m[1]].ext], 'cache-control': 'max-age=86400' } }) : new Response(null, { status: 404 });
     }
     if (p === '/api/settings') {
-      if (req.method === 'POST') { settings = { ...settings, ...(await req.json()) }; await writeFile(settingsFile, JSON.stringify(settings, null, 1)); gps.configure(settings.gps); }
+      if (req.method === 'POST') { const { usage, ...body } = await req.json(); void usage; settings = { ...settings, ...body }; await writeFile(settingsFile, JSON.stringify(settings, null, 1)); gps.configure(settings.gps); }
       return json({ ...settings, liveKey: settings.liveKey ? '••••' + settings.liveKey.slice(-4) : '' });
     }
     if (p === '/api/live') { // RailRadar live status for one train; the key never reaches the page
       if (settings.offline) return json({ error: 'offline' }, 503);
       if (!settings.liveKey) return json({ error: 'no key' }, 401);
-      const no = (u.searchParams.get('no') || '').replace(/[^0-9A-Za-z]/g, '');
-      const r = await fetch(`https://api.railradar.in/v1/trains/${no}/live`, { headers: { authorization: `Bearer ${settings.liveKey}` } }).catch(e => ({ ok: false, status: 502, json: async () => ({ error: String(e) }) }));
-      const body = await r.json().catch(() => ({})); return json(body, r.status || 502);
+      // keep within the plan's monthly requests (counted here, reset each calendar month in IST)
+      const month = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 7);
+      if (settings.usage?.month !== month) settings.usage = { month, n: 0 };
+      if (settings.usage.n >= (settings.livePlan || 500)) return json({ error: 'monthly requests used up', usage: settings.usage }, 429);
+      const no = (u.searchParams.get('no') || '').replace(/[^0-9A-Za-z]/g, ''), date = /^\d{4}-\d{2}-\d{2}$/.test(u.searchParams.get('date') || '') ? u.searchParams.get('date') : '';
+      settings.usage.n++; clearTimeout(saveUsage.h); saveUsage.h = setTimeout(saveUsage, 5000);
+      const r = await fetch(`https://api.railradar.in/v1/trains/${no}/live${date ? '?date=' + date : ''}`, { headers: { authorization: `Bearer ${settings.liveKey}` }, signal: AbortSignal.timeout(15000) }).catch(e => ({ ok: false, status: 502, json: async () => ({ error: String(e) }) }));
+      const body = await r.json().catch(() => ({})); return json({ ...body, usage: settings.usage }, r.status || 502);
     }
     if (p === '/api/gps') return gps.stream();
     if (p === '/api/offline') {

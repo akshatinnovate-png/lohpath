@@ -26,6 +26,8 @@ export class Network {
     this.maxSpan = Math.max(...this.trains.map(t => t.last));
     this.delay = new Map(); // no -> { min, at } from live data
   }
+  // Live delay for one run of a train: { min, at (ms), run (yyyymmdd) }
+  setDelay(no, min, run, at = Date.now()) { this.delay.set(no, { min, run, at }); }
   // Cached geometry for a hop: flat lon/lat and cumulative metres
   hopGeo(h) {
     let g = this.geo.get(h); if (g) return g;
@@ -51,10 +53,11 @@ export class Network {
   }
   // State of one train at time ms, or null if it is not running. start: yyyymmdd of the run to use (optional)
   state(t, ms, start) {
-    const p = istParts(ms), dl = (this.delay.get(t.no)?.min || 0) * 60;
-    const dates = start ? [start] : Array.from({ length: Math.ceil((t.last + Math.max(dl, 0)) / DAY) + 1 }, (_, k) => addDays(p.date, -k));
+    const p = istParts(ms), live = this.delay.get(t.no), maxDl = Math.max(0, (live?.min || 0) * 60);
+    const dates = start ? [start] : Array.from({ length: Math.ceil((t.last + maxDl) / DAY) + 1 }, (_, k) => addDays(p.date, -k));
     for (const date of dates) {
       if (!this.runsOn(t, date)) continue;
+      const dl = live && (!live.run || live.run === date) ? live.min * 60 : 0; // a live delay belongs to one run
       const back = Math.round((Date.UTC(Math.floor(p.date / 1e4), Math.floor(p.date / 100) % 100 - 1, p.date % 100) - Date.UTC(Math.floor(date / 1e4), Math.floor(date / 100) % 100 - 1, date % 100)) / 864e5);
       const tau = p.sec + back * DAY - dl; // seconds since the run's start-day midnight, delay removed
       if (tau < t.first - 600 || tau > t.last + 300) { if (start) return null; continue; }

@@ -11,16 +11,61 @@
     "dev": "node build.mjs --watch & node devserver.mjs",
     "start": "node build.mjs && electron .",
     "test": "node --test test/*.test.js",
-    "dist": "node build.mjs && electron-builder --win nsis"
-  },
-  "dependencies": {
-    "maplibre-gl": "^6.23.0",
-    "three": "^0.188.0"
+    "dist": "node build.mjs && electron-builder --win nsis",
+    "icon": "node tools/make-icon.mjs build/icon.png"
   },
   "devDependencies": {
+    "@fontsource-variable/outfit": "^5.3.1",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "mapshaper": "^0.8.25"
+    "maplibre-gl": "^6.23.0",
+    "mapshaper": "^0.8.25",
+    "three": "^0.188.0"
+  },
+  "author": "Lohpath contributors",
+  "build": {
+    "appId": "in.lohpath.app",
+    "productName": "Lohpath",
+    "copyright": "MIT licence. Data keeps its own terms; see About.",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "server.mjs",
+      "gps.mjs",
+      "package.json",
+      "dist/**/*",
+      "!dist/**/*.map",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "pack",
+        "to": "pack"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lohpath",
+      "artifactName": "Lohpath-Setup-${version}.exe"
+    }
   }
 }

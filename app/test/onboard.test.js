@@ -38,3 +38,36 @@ test('a fix far from the route is ignored', () => {
   const n = new Network(pack), k = new Tracker(n, n.byNo.get('11111'), 20261221);
   assert.equal(k.update({ lon: 77.05, lat: 5000 * m }, ist(8, 5)), false); assert.equal(k.state(ist(8, 5)), null);
 });
+
+test('a live report pins the train to the reported spot at the report time', async () => {
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  const { anchor } = await import('../src/live.js');
+  const n = new Network(pack), t = n.byNo.get('11111');
+  // 5 km past A, reported at 08:20 IST: the timetable has it there at 08:05, so it is 15 min late
+  const run = { lastUpdatedAt: '2026-12-21T08:20:00+05:30', delayMinutes: 9, currentLocation: { stationCode: 'A', distanceFromLastStationKm: 5, status: 'running' } };
+  const a = anchor(n, t, 20261221, run); assert.ok(Math.abs(a.min - 15) < 0.05, `delay ${a.min}`);
+  n.setDelay('11111', a.min, 20261221); const s = n.state(t, ist(8, 20));
+  assert.ok(Math.abs(n.along(s) - 5000) < 5, `at ${n.along(s)} m`);
+  // standing at B at 08:30 with a reported 10 min delay: it must still be there, so at least 18 min late
+  const halt = anchor(n, t, 20261221, { lastUpdatedAt: '2026-12-21T08:30:00+05:30', delayMinutes: 10, currentLocation: { stationCode: 'B', isHalt: true, status: 'at-station' } });
+  assert.equal(halt.min, 18); n.setDelay('11111', halt.min, 20261221); assert.equal(n.state(t, ist(8, 30)).phase, 'halt');
+  // a delay for another day's run is ignored
+  n.setDelay('11111', 60, 20261220); assert.equal(n.state(t, ist(8, 5)).delay, 0);
+});
+
+test('the live scheduler asks about the opened train first, keeps to the budget, and spaces requests', async () => {
+  globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+  const { LiveFeed } = await import('../src/live.js');
+  const n = new Network(pack), asked = [];
+  const api = async url => { asked.push(new URL(url, 'http://x/').searchParams.get('no')); return { usage: { n: asked.length }, data: { delayMinutes: 3 } }; };
+  const f = new LiveFeed({ api, net: n }), st = { liveKey: 'k', livePlan: 30000 };
+  const want = { selected: { no: '11111', run: 20261221 }, visible: [{ no: '22222', run: 20261221 }] };
+  await f.step(want, st); assert.deepEqual(asked, ['11111']);
+  await f.step(want, st); assert.equal(asked.length, 1, 'no second request within 2 s');
+  f.last -= 3000; await f.step(want, st); assert.deepEqual(asked, ['11111', '22222'], 'then a visible train');
+  f.last -= 3000; await f.step(want, st); assert.equal(asked.length, 2, 'both fresh: nothing to ask');
+  assert.equal(f.fresh('11111').min, 3);
+  const g = new LiveFeed({ api, net: n }); g.tokens = 0; g.lastStep = Date.now(); await g.step(want, { liveKey: 'k', livePlan: 500 });
+  assert.equal(asked.length, 2, 'no tokens: waits');
+  await new LiveFeed({ api, net: n }).step(want, { liveKey: '', livePlan: 500 }); assert.equal(asked.length, 2, 'no key: never asks');
+});

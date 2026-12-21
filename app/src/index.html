@@ -9,6 +9,7 @@
 </head>
 <body>
   <div id="map"></div>
+  <div id="grade" aria-hidden="true"></div>
   <canvas id="three" hidden></canvas>
 
   <header class="brand glass" id="brand">
@@ -29,8 +30,21 @@
     <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       <input id="q" placeholder="Search trains or stations" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
     <div id="results"></div>
-    <div id="detail"></div>
   </aside>
+
+  <!-- floating widgets and the train card -->
+  <div id="w-left" class="wcol left"></div>
+  <div id="w-right" class="wcol right"></div>
+  <div id="tcard" class="tcard glass"></div>
+
+  <!-- details sheet, styled like a phone held over the map -->
+  <div id="sheet" class="sheet" hidden>
+    <div class="sh-frame">
+      <div class="sh-status"><span id="sh-time"></span><span class="sh-island"></span><span class="dot"></span></div>
+      <div class="sh-top"><button class="sh-btn" id="sh-back" title="Close"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button><div id="sh-title">Train details</div><span class="sh-btn"></span></div>
+      <div class="sh-scroll" id="sh-scroll"><div class="sh-hero" id="sh-hero"></div><div id="detail"></div></div>
+    </div>
+  </div>
 
   <div class="mapctl">
     <button class="glass icon" id="nearBtn" title="Trains near me"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg></button>
