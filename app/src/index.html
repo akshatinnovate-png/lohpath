@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'">
+  <title>Lohpath</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="three" hidden></canvas>
+
+  <header class="brand glass" id="brand">
+    <svg class="logo" viewBox="0 0 48 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#ff5f6d"/></linearGradient></defs>
+      <path d="M4 26h40M8 30l4-4m24 4-4-4" stroke="#8fa8d8" stroke-width="2.2" stroke-linecap="round"/><path d="M8 22c0-9 6-16 18-16 7 0 13 3 16 8v8z" fill="url(#lg)"/><rect x="16" y="11" width="6" height="5" rx="1.2" fill="#0b1526"/><rect x="25" y="11" width="6" height="5" rx="1.2" fill="#0b1526"/><circle cx="39" cy="18" r="1.8" fill="#fff6c9"/></svg>
+    <div><div class="name">Lohpath</div><div class="sub"><span class="dot" id="liveDot"></span><span id="count">loading…</span></div></div>
+  </header>
+
+  <div class="topright">
+    <button class="glass clock" id="clockBtn" title="Time"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="clock">--:--</span><small>IST</small></button>
+    <button class="glass icon" id="filterBtn" title="Filter trains"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+    <button class="glass icon" id="layersBtn" title="Map layers"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></button>
+    <button class="glass icon" id="settingsBtn" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>
+  </div>
+  <div class="popover glass" id="pop" hidden></div>
+
+  <aside class="panel glass" id="panel">
+    <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="q" placeholder="Search trains or stations" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
+    <div id="results"></div>
+    <div id="detail"></div>
+  </aside>
+
+  <div class="mapctl">
+    <button class="glass icon" id="nearBtn" title="Trains near me"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg></button>
+    <button class="glass icon" id="indiaBtn" title="Show all of India"><svg viewBox="0 0 24 24"><path d="M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6"/></svg></button>
+  </div>
+  <div class="attrib" id="attrib"></div>
+
+  <!-- 3D view -->
+  <div id="v3" hidden>
+    <div class="v3top">
+      <button class="glass icon" id="v3back" title="Back to map"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button>
+      <div class="glass v3title"><b id="v3name"></b><span id="v3sub"></span></div>
+      <div class="spacer"></div>
+      <button class="glass icon" id="v3sun" title="Lighting: real time, day, night"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+      <button class="glass icon" id="v3full" title="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </div>
+    <div class="v3bar glass">
+      <input type="range" id="v3prog" min="0" max="1000" value="0">
+      <div class="v3row">
+        <div class="v3speed"><b id="v3kmh">0</b><small>km/h</small><div id="v3time">--:--</div></div>
+        <div class="v3next"><b id="v3stn"></b><span id="v3eta"></span></div>
+        <div class="v3near" id="v3near"></div>
+        <button class="play" id="v3play" title="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+        <button class="rate" id="v3rate">1×</button>
+      </div>
+    </div>
+    <div class="v3hint" id="v3hint">Drag to orbit · scroll to zoom · right-drag to pan · double-click a train to follow it</div>
+    <div class="loading" id="v3load">Loading terrain…</div>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

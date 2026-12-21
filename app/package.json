@@ -1,0 +1,26 @@
+{
+  "name": "lohpath",
+  "productName": "Lohpath",
+  "version": "0.1.0",
+  "description": "Every passenger train in India on one live map, and in 3D.",
+  "main": "main.js",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch & node devserver.mjs",
+    "start": "node build.mjs && electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "node build.mjs && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "maplibre-gl": "^6.23.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "mapshaper": "^0.8.25"
+  }
+}
