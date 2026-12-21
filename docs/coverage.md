@@ -13,7 +13,8 @@ Sections: 28,757 good, 996 too long, 953 too short, 179 station far from track, 
 
 "Too long" and "too short" may be wrong timetable distances rather than wrong routes. Not yet investigated.
 
-Worst offenders by trains affected: Sealdah to Banipur, Sealdah to Park Circus (no legal route, ~126 trains), Canning to Hasnabad,
-Asansol to Durgapur and Jasidih to Jasidih Jn (stations far from track). 34 stations are over 900 m from track.
+Worst offenders by trains affected (station codes): SDAH>BNXR (too short, ~187 trains), PQS>SDAH (no legal route, ~126),
+CNS>HGY (no legal route, ~71), AII>KSG (too long, ~64), JSME>JAJ and DGR>ASN (station far from track, ~50 each).
+34 stations are over 900 m from track.
 
 Rebuild: `build_timetable.py`, `extract_rail.py`, `route_all.mjs`, `coverage.mjs`, in that order.
