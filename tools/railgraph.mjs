@@ -10,12 +10,13 @@ class Heap { constructor(){this.k=[];this.v=[];} get size(){return this.k.length
   pop(){const K=this.k,V=this.v,r=V[0],rk=K[0],k=K.pop(),v=V.pop(),n=K.length;if(n){let i=0;for(;;){let c=2*i+1;if(c>=n)break;if(c+1<n&&K[c+1]<K[c])c++;if(K[c]>=k)break;K[i]=K[c];V[i]=V[c];i=c;}K[i]=k;V[i]=v;}this.lastKey=rk;return r;} }
 export class RailGraph {
   // ways: [{n:[node index], t:{tags}}], xy(i) -> [lon,lat]
-  constructor(ways, xy) {
+  constructor(ways, xy, { gap = 0 } = {}) {
     const use = new Map();
     for (const w of ways) w.n.forEach((n, i) => use.set(n, (use.get(n) || 0) + (i === 0 || i === w.n.length-1 ? 2 : 1)));
     this.e = []; this.out = new Map();
     for (const w of ways) { let s = 0;
       for (let i = 1; i < w.n.length; i++) if (i === w.n.length-1 || use.get(w.n[i]) > 1) { this.#add(w.n.slice(s, i+1), w, xy); s = i; } }
+    this.gaps = gap > 0 ? this.#bridge(xy, gap) : 0;
     this.#grid(); this.#sides();
   }
   #add(n, w, xy) {
@@ -28,6 +29,14 @@ export class RailGraph {
     this.e.push({ a: n[0], b: n.at(-1), g, c, len, hs, ht, f, w, left: 1, right: 1 });
     for (const [v, d] of [[n[0], id*2], [n.at(-1), id*2+1]]) { if (!this.out.has(v)) this.out.set(v, []); this.out.get(v).push(d); }
   }
+  // Join track ends that stop just short of other track (mapping gaps), as dearer connector edges
+  #bridge(xy, gap) { const ends = new Map(), k = p => key(p[0], p[1]); let n = 0;
+    for (const [v, L] of this.out) { const p = xy(v), q = k(p); if (!ends.has(q)) ends.set(q, []); ends.get(q).push([v, p, L.length]); }
+    for (const [v, L] of [...this.out]) { if (L.length !== 1) continue; const p = xy(v); let best = null;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [u, q] of ends.get(key(p[0]+i*CELL, p[1]+j*CELL)) || []) {
+        if (u === v || this.end(L[0]) === u) continue; const d = dist(p, q); if (d <= gap && (!best || d < best[1])) best = [u, d]; }
+      if (best) { this.#add([v, best[0]], { t: { connector: 1 } }, xy); this.e.at(-1).f = 2; n++; } }
+    return n; }
   // directed edge d: even = drawn direction, odd = reversed
   hin(d) { const e = this.e[d>>1]; return d&1 ? e.ht+Math.PI : e.hs; }
   hout(d) { const e = this.e[d>>1]; return d&1 ? e.hs+Math.PI : e.ht; }
@@ -52,7 +61,7 @@ export class RailGraph {
           (q.x*Math.cos(h)-q.y*Math.sin(h) > 0) ? r = 1 : l = 1; } L += l; Rr += r; }
       e.left = 1+.08*L/n; e.right = 1+.08*Rr/n; }); }
   // Shortest legal run between two points. Either end may start in either direction (trains reverse at stations).
-  route(A, B, { max = Infinity, radius = 350, want = 0 } = {}) {
+  route(A, B, { max = Infinity, radius = 350, maxTurn = MAXTURN } = {}) {
     let a = [], b = []; for (const r of [radius, 900, 2500]) { if (!a.length) a = this.near(A, r).slice(0, 24); if (!b.length) b = this.near(B, r).slice(0, 24); }
     if (!a.length || !b.length) return { fail: !a.length ? 'no track near start' : 'no track near end' };
     const goal = new Map(b.map(q => [q.id, q])), G = new Map(), from = new Map(), H = new Heap(), bp = B;
@@ -63,7 +72,7 @@ export class RailGraph {
     const S = new Map(a.map(q => [q.id, q]));
     for (const q of a) for (const r of [0, 1]) { const e = this.e[q.id], d = q.id*2+r, s = r ? e.len-q.s : q.s; finish(d, q.d*3, s, -1); relax(d, q.d*3+(e.len-s)*this.cost(d)/e.len, -1); }
     while (H.size) { const d = H.pop(); if (H.lastKey >= best.c) break; const c = G.get(d); if (H.lastKey > c+h(d)+1e-6) continue; if (c > max || ++pops > 3e6) break;
-      const ho = this.hout(d); for (const n of this.out.get(this.end(d)) || []) { if (n === (d^1) || angle(ho, this.hin(n)) > MAXTURN) continue; finish(n, c, 0, d); relax(n, c+this.cost(n), d); } }
+      const ho = this.hout(d); for (const n of this.out.get(this.end(d)) || []) { if (n === (d^1) || angle(ho, this.hin(n)) > maxTurn) continue; finish(n, c, 0, d); relax(n, c+this.cost(n), d); } }
     if (best.c === Infinity) return { fail: 'no legal route' };
     const path = [best.d]; let p = best.p; while (p !== -1) { path.push(p); p = from.get(p); } path.reverse();
     const q0 = S.get(path[0]>>1), q1 = best.q, pts = []; let len = 0;

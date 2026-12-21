@@ -10,13 +10,14 @@ const H = new Map(JSON.parse(readFileSync(`${hd}/hops.json`)).map(h => [`${h.a}>
 // "good": both stations are near track, and the length is within 10% or 3 km of the timetable
 function verdict(h) {
   if (!h) return 'not attempted';
-  if (h.fail) return h.fail;
+  if (h.fail) return 'straight line: ' + h.fail;
+  if (h.mode === 'reversals') return 'routed with reversals';
   if (Math.max(h.sa, h.sb) > 900) return 'station far from track';
   const d = Math.abs(h.len - h.km);
   if (d <= 3 || d / h.km <= 0.1) return 'good';
   return h.len > h.km ? 'too long' : 'too short';
 }
-const ROUTED = new Set(['good', 'too long', 'too short', 'station far from track']);
+const ROUTED = new Set(['good', 'too long', 'too short', 'station far from track', 'routed with reversals']);
 const pct = n => `${n} (${(100 * n / trains.size).toFixed(1)}%)`;
 
 const counts = {};
