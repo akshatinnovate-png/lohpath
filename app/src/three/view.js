@@ -184,7 +184,9 @@ export class View3D {
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy(); tex.generateMipmaps = true;
       return { tex, canvas: c, g, x0, y0, nx, ny, z, real: got > 0, uv: (lon, lat) => { const [tx, ty] = tileOf(lon, lat, z); return [(tx - x0) / nx, 1 - (ty - y0) / ny]; } };
     };
-    const [inner, outer] = await Promise.all([ring(R_IN + 100, SAT_Z, 64), ring(R_OUT, 11, 36)]);
+    // licensed high-resolution providers get two more zoom levels near the track (about 2.4 m per pixel at zoom 16)
+    const zIn = Math.max(SAT_Z, Math.min(16, globalThis.__imagery?.max || SAT_Z)), cap = zIn > SAT_Z ? 400 : 64;
+    const [inner, outer] = await Promise.all([ring(R_IN + 100, zIn, cap), ring(R_OUT, 11, 36)]);
     return { inner, outer };
   }
 

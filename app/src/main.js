@@ -44,9 +44,10 @@ async function boot() {
   net = new Network(pack);
   live = new LiveFeed({ api, net, onUpdate: no => { lastFull = 0; if (no === S.sel) renderTrain(true); } });
   M = createMap($('#map'), pack, { onTrain: no => no ? select(no) : S.sel && ui.openSheet(S.sel), onStation: code => showStation(code), onMove: () => {} });
-  $('#attrib').innerHTML = '© OpenStreetMap contributors · Borders: DataMeet / Survey of India · Terrain: Mapzen · <a href="#" id="about" style="color:#7fb2ff">About</a>';
+  updateCredit();
   $('#about').onclick = e => { e.preventDefault(); about(); };
   S.settings = await api('api/settings').catch(() => ({}));
+  if (S.settings.imageryInfo) { M.setImagery(S.settings.imageryInfo); window.__imagery = S.settings.imageryInfo; updateCredit(); }
   ui = createUi({ net, now, stateOf, live, onboard: () => S.onboard, open3d, deselect, running: () => running,
     toggleFollow: () => { S.follow = !S.follow; }, isFollow: () => S.follow, renderDetails: renderTrain });
   wire(); tick(); setInterval(tick, 250); // the clock runs even before the map has drawn (or while it is hidden behind 3D)
@@ -305,7 +306,7 @@ function popover(which) {
     pop.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { S.hidden.has(b.dataset.k) ? S.hidden.delete(b.dataset.k) : S.hidden.add(b.dataset.k); save(); });
     $('#f-all').onclick = () => { S.hidden.clear(); save(); }; $('#f-long').onclick = () => { S.hidden = new Set(['emu', 'memu', 'demu', 'passenger', 'parcel', 'toy_train']); save(); };
   } else if (which === 'layers') {
-    const L = [['sat', 'Satellite imagery (Sentinel-2)'], ['hills', 'Terrain shading'], ['tracks', 'Railway tracks'], ['stations', 'Stations'], ['station-labels', 'Station names'], ['states', 'State borders']];
+    const L = [['sat', `Satellite imagery (${esc((S.settings.imageryInfo?.name || 'Sentinel-2').split(' · ')[0])})`], ['hills', 'Terrain shading'], ['tracks', 'Railway tracks'], ['stations', 'Stations'], ['station-labels', 'Station names'], ['states', 'State borders']];
     pop.innerHTML = `<h3>Map layers</h3>${L.map(([id, n]) => `<label><input type="checkbox" data-l="${id}" ${M.map.getLayoutProperty(id, 'visibility') !== 'none' ? 'checked' : ''}> ${n}</label>`).join('')}<p>Imagery and terrain are saved on this PC as you look around, so they work offline later. Download a whole region in Settings.</p>`;
     pop.querySelectorAll('[data-l]').forEach(c => c.onchange = () => { M.layer(c.dataset.l, c.checked); if (c.dataset.l === 'tracks') M.layer('tracks-case', c.checked); });
   } else if (which === 'settings') settingsPop(pop);
@@ -317,6 +318,13 @@ async function settingsPop(pop) {
     <h4>Live train data</h4><p>Optional. A RailRadar API key adds live delays. Lohpath spreads your plan's requests over the month: first the train you open, then trains around you in 3D, then trains on screen.${live.usage ? ` Used ${live.usage.n} this month.` : ''}</p>
     <label>Requests a month on your plan <select id="s-plan">${[[500, 'Free · 500'], [30000, 'Developer · 30,000'], [100000, 'Growth · 100,000']].map(([v, n]) => `<option value="${v}" ${+(st.livePlan || 500) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <input type="password" id="s-key" placeholder="${st.liveKey ? 'Key saved (' + esc(st.liveKey) + ')' : 'RailRadar API key'}">
+    <h4>Satellite imagery</h4><p>Sentinel-2 is free at 10 m. For street-level detail use a licensed provider. Bhuvan imagery is owned by NRSC/ISRO and is for viewing only unless NRSC authorises other use in writing; they provide the service address, layer and key with that authorisation. The key stays on this PC and is never shown to the page.</p>
+    <select id="s-imp">${Object.entries(st.providers || { sentinel: { name: 'Sentinel-2' } }).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('')}</select>
+    <div id="s-imx"><input type="text" id="s-imurl" placeholder="Tile address with {z} {x} {y}, or WMS with {bbox} and {layer}" value="${esc(st.imagery?.url || '')}">
+    <div class="row" style="margin-top:8px"><input type="text" id="s-imlayer" placeholder="Layer name" value="${esc(st.imagery?.layer || '')}"><input type="number" id="s-immax" placeholder="Top zoom" value="${esc(st.imagery?.max || '')}"></div>
+    <div class="row" style="margin-top:8px"><input type="password" id="s-imkey" placeholder="${st.imagery?.key ? 'Key saved (' + esc(st.imagery.key) + ')' : 'Access key or token'}"><input type="text" id="s-imhdr" placeholder="Key header (blank: key goes in {key})" value="${esc(st.imagery?.keyHeader || '')}"></div>
+    <input type="text" id="s-imattr" placeholder="Credit line shown on the map" value="${esc(st.imagery?.attribution || '')}" style="margin-top:8px"></div>
+    <p><button class="btn" id="s-imtest">Save and test imagery</button> <span id="s-imres"></span></p>
     <h4>GPS for onboard mode</h4><p>Turn on your phone's hotspot and connect this PC to it. Use an Android app that shares GPS as NMEA over the network (for example "Share GPS"), then pick how it connects.</p>
     <select id="s-gk"><option value="none">Off</option><option value="tcp">Phone is a TCP server (we connect to it)</option><option value="udp">Phone sends UDP to this PC</option></select>
     <div class="row" style="margin-top:8px"><input type="text" id="s-host" placeholder="Phone IP" value="${esc(g.host || '192.168.43.1')}"><input type="number" id="s-port" placeholder="Port" value="${esc(g.port || 50000)}"><input type="number" id="s-udp" placeholder="UDP port" value="${esc(g.udpPort || 10110)}"></div>
@@ -327,20 +335,36 @@ async function settingsPop(pop) {
     <p id="s-job">${job.running ? `Downloading ${job.done} of ${job.total}…` : job.total ? `Last download: ${job.done - job.failed} of ${job.total} tiles` : ''}</p>
     <p><button class="btn primary" id="s-save">Save</button></p>`;
   $('#s-gk').value = g.kind || 'none';
-  $('#s-save').onclick = async () => { const body = { offline: $('#s-off').checked, livePlan: +$('#s-plan').value, gps: { kind: $('#s-gk').value, host: $('#s-host').value.trim(), port: +$('#s-port').value, udpPort: +$('#s-udp').value } };
+  $('#s-imp').value = st.imagery?.provider || 'sentinel';
+  const imx = () => { $('#s-imx').hidden = $('#s-imp').value === 'sentinel'; const P = st.providers?.[$('#s-imp').value]; $('#s-imurl').placeholder = P?.url ? 'Default: ' + P.url.slice(0, 60) + '…' : 'Tile address with {z} {x} {y}, or WMS with {bbox} and {layer}'; };
+  $('#s-imp').onchange = imx; imx();
+  const imBody = () => { const b = { provider: $('#s-imp').value, url: $('#s-imurl').value.trim(), layer: $('#s-imlayer').value.trim(), max: +$('#s-immax').value || 0, keyHeader: $('#s-imhdr').value.trim(), attribution: $('#s-imattr').value.trim() };
+    if ($('#s-imkey').value.trim()) b.key = $('#s-imkey').value.trim(); return b; };
+  $('#s-imtest').onclick = async () => { $('#s-imres').textContent = 'Testing…';
+    S.settings = await api('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ imagery: imBody() }) });
+    const r = await api('api/imagery-test').catch(e => ({ ok: false, error: String(e) }));
+    $('#s-imres').textContent = r.ok ? `Working · zoom ${r.zoom} tile received` : r.note === 'placeholder' ? 'Not working · the provider answered "data not available" (this address needs NRSC authorisation, or has no imagery here)' : `Not working · ${r.status ? 'server answered ' + r.status + (r.status === 401 || r.status === 403 ? ' (needs authorisation or a key)' : '') : r.error || 'no answer'}`;
+    if (r.ok) { M.setImagery(S.settings.imageryInfo); window.__imagery = S.settings.imageryInfo; updateCredit(); } };
+  $('#s-save').onclick = async () => { const body = { imagery: imBody(), offline: $('#s-off').checked, livePlan: +$('#s-plan').value, gps: { kind: $('#s-gk').value, host: $('#s-host').value.trim(), port: +$('#s-port').value, udpPort: +$('#s-udp').value } };
     if ($('#s-key').value.trim()) body.liveKey = $('#s-key').value.trim();
-    S.settings = await api('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); toast('Settings saved'); pop.hidden = true; };
+    S.settings = await api('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); M.setImagery(S.settings.imageryInfo); window.__imagery = S.settings.imageryInfo; updateCredit(); toast('Settings saved'); pop.hidden = true; };
   $('#s-demo').onclick = () => { if (demo.h) { demo.stop(); toast('Demo GPS stopped'); } else if (!S.sel) toast('Open a running train first'); else { demo.start(S.sel); boardTrain(S.sel); toast('Demo GPS: replaying this train with noise and tunnels'); } pop.hidden = true; };
   const dl = body => api('api/offline', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(() => { toast('Download started; it continues in the background'); pop.hidden = true; });
   $('#s-dl-india').onclick = () => dl({ bbox: [68, 6.5, 97.5, 37.2], zooms: [3, 4, 5, 6, 7, 8, 9], sources: ['terrain', 'satellite'] });
   $('#s-dl-route').onclick = () => { const t = net.byNo.get(S.sel); const ll = [...t.st].map(i => [net.stations[i].lon, net.stations[i].lat]);
     dl({ bbox: [Math.min(...ll.map(p => p[0])) - .05, Math.min(...ll.map(p => p[1])) - .05, Math.max(...ll.map(p => p[0])) + .05, Math.max(...ll.map(p => p[1])) + .05], zooms: [10, 11], sources: ['terrain', 'satellite'] }); };
 }
+// Credits line: map data, borders, terrain and whichever satellite imagery is in use
+function updateCredit() {
+  const im = S.settings?.imageryInfo, sat = im?.id && im.id !== 'sentinel' ? (im.attribution || 'Imagery: licensed provider') : 'Imagery: Sentinel-2 cloudless (EOX)';
+  $('#attrib').innerHTML = `© OpenStreetMap contributors · Borders: DataMeet / Survey of India · Terrain: Mapzen · ${esc(sat)} · <a href="#" id="about" style="color:#7fb2ff">About</a>`;
+  $('#about').onclick = e => { e.preventDefault(); about(); };
+}
 function about() {
   const m = pack.meta, pop = $('#pop'); pop.hidden = false; pop.dataset.which = 'about';
   pop.innerHTML = `<h3>About Lohpath</h3><p>${m.trains.toLocaleString('en-IN')} trains, ${m.stations.toLocaleString('en-IN')} stations. Timetable version ${esc(m.timetable_version)}.</p>
   <p>Positions are estimated from the timetable unless a live report or your GPS is available. Not affiliated with Indian Railways, CRIS or IRCTC. Check official sources before you travel.</p>
-  <h4>Data</h4>${m.attribution.map(a => `<p>${esc(a)}</p>`).join('')}<p>Terrain: Mapzen Terrarium on AWS Open Data. Imagery: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (CC BY 4.0, contains modified Copernicus Sentinel data 2016). Live data: RailRadar, when you add a key.</p>`;
+  <h4>Data</h4>${m.attribution.map(a => `<p>${esc(a)}</p>`).join('')}<p>Terrain: Mapzen Terrarium on AWS Open Data. Imagery: ${esc(S.settings.imageryInfo?.attribution || 'Sentinel-2 cloudless 2016 by EOX IT Services GmbH (CC BY 4.0, contains modified Copernicus Sentinel data 2016)')}. Live data: RailRadar, when you add a key.</p>`;
 }
 
 // ---------- wiring ----------

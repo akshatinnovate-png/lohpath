@@ -36,5 +36,5 @@ export class Dem {
 }
 
 export async function satellite(z, x, y) {
-  try { const r = await fetch(`tiles/satellite/${z}/${x}/${y}`, { signal: AbortSignal.timeout(25000) }); if (!r.ok) return null; return await createImageBitmap(await r.blob()); } catch { return null; }
+  try { const r = await fetch(`tiles/satellite/${z}/${x}/${y}?p=${encodeURIComponent(globalThis.__imagery?.id || 'sentinel')}`, { signal: AbortSignal.timeout(25000) }); if (!r.ok) return null; return await createImageBitmap(await r.blob()); } catch { return null; }
 }

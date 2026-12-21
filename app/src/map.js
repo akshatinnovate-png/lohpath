@@ -115,5 +115,12 @@ export function createMap(el, pack, { onTrain, onStation, onMove }) {
     },
     setMe(pt) { map.getSource('me')?.setData({ type: 'FeatureCollection', features: pt ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: pt }, properties: {} }] : [] }); },
     layer(id, on) { map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); },
+    // Switch satellite provider: new tile addresses (so the browser cache never mixes providers) and its top zoom
+    setImagery(info) { const apply = () => { const L = map.getStyle().layers.find(l => l.id === 'sat'); if (!L) return;
+        const before = map.getStyle().layers[map.getStyle().layers.findIndex(l => l.id === 'sat') + 1]?.id;
+        map.removeLayer('sat'); map.removeSource('satellite');
+        map.addSource('satellite', { type: 'raster', tiles: [`tiles/satellite/{z}/{x}/{y}?p=${encodeURIComponent(info.id)}`], tileSize: 256, maxzoom: Math.min(info.max || 14, 19) });
+        map.addLayer(L, before); };
+      if (map.isStyleLoaded()) apply(); else map.once('load', apply); },
   };
 }
