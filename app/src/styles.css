@@ -227,3 +227,17 @@ body.in3d .wcol, body.in3d .tcard { display: none !important; }
 @media (max-width: 900px) { .wcol { display: none; } }
 .sheet[hidden], .tcard:empty { display: none; }
 .gauge { height: auto; }
+
+/* 3D: weather pill, sound, next signal */
+.v3wx { height: 48px; padding: 0 16px 0 12px; display: flex; align-items: center; gap: 10px; border-radius: 24px !important; cursor: pointer; color: inherit; font: inherit; text-align: left; }
+.v3wx svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.v3wx span { display: flex; flex-direction: column; line-height: 1.15; } .v3wx b { font-weight: 500; font-size: 14px; } .v3wx small { color: var(--dim); font-size: 11px; }
+.v3wx.fixed small { color: #ffcf7a; }
+#v3snd.off #v3sndw { opacity: 0; } #v3snd.off { opacity: .7; }
+.v3sig { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--dim); min-height: 14px; }
+.v3sig i { width: 9px; height: 9px; border-radius: 50%; background: #2a2d33; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+.v3sig i.r { background: #ff3b30; box-shadow: 0 0 8px #ff3b30; } .v3sig i.y { background: #ffc21a; box-shadow: 0 0 8px #ffc21a; } .v3sig i.g { background: #34e07a; box-shadow: 0 0 8px #34e07a; }
+.wxmenu { position: absolute; top: 72px; right: 128px; padding: 6px; display: flex; flex-direction: column; min-width: 220px; z-index: 6; }
+.wxmenu button { all: unset; cursor: pointer; padding: 9px 12px; border-radius: 10px; display: flex; justify-content: space-between; gap: 12px; }
+.wxmenu button:hover, .wxmenu button.on { background: rgba(127,178,255,.16); } .wxmenu small { color: var(--dim); }
+@media (max-width: 700px) { .v3wx small { display: none; } .v3wx { padding: 0 12px; } }

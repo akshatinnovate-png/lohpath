@@ -65,11 +65,29 @@ export class AOPass extends Pass {
 export class GradePass extends Pass {
   constructor() {
     super();
-    this.mat = new THREE.ShaderMaterial({ uniforms: { tColor: { value: null }, contrast: { value: 1.1 }, saturation: { value: 1.12 }, vignette: { value: 0.28 }, warm: { value: 0.03 } }, vertexShader: vert,
-      fragmentShader: /* glsl */`varying vec2 vUv; uniform sampler2D tColor; uniform float contrast, saturation, vignette, warm;
-      void main() { vec3 c = texture2D(tColor, vUv).rgb; float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        c = mix(vec3(l), c, saturation);
-        c = clamp((c - 0.5) * contrast + 0.5, 0.0, 1.0); c = mix(c, c * c * (3.0 - 2.0 * c), 0.25);
+    // rain: drops on the lens that refract the picture and slide down; haze: flatter contrast and a tint (fog, dust)
+    this.mat = new THREE.ShaderMaterial({ uniforms: { tColor: { value: null }, contrast: { value: 1.1 }, saturation: { value: 1.12 }, vignette: { value: 0.28 }, warm: { value: 0.03 },
+      rain: { value: 0 }, time: { value: 0 }, aspect: { value: 1 }, haze: { value: 0 }, hazeColor: { value: new THREE.Color(0.8, 0.8, 0.8) } }, vertexShader: vert,
+      fragmentShader: /* glsl */`varying vec2 vUv; uniform sampler2D tColor; uniform float contrast, saturation, vignette, warm, rain, time, aspect, haze; uniform vec3 hazeColor;
+      float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      vec3 drops(vec2 uv, vec2 grid, float speed, float density) {          // xy: refraction offset, z: drop mask
+        vec2 g = uv * grid, id = floor(g), f = fract(g) - 0.5; float h = h1(id);
+        if (h > density) return vec3(0.0);
+        float slide = fract(h1(id + 3.7) * 7.0 - time * speed * (0.2 + h));   // slow drops creep, some run
+        vec2 c = vec2((h1(id + 1.3) - 0.5) * 0.6, 0.45 - slide * 0.9);
+        vec2 d = (f - c) * vec2(1.0, 1.35); float r = 0.13 + 0.12 * h1(id + 9.1), m = smoothstep(r, r * 0.55, length(d));
+        float trail = 0.0;
+        return vec3(d * m * 0.9 / grid, max(m, trail)); }
+      void main() {
+        vec2 uv = vUv; float dm = 0.0;
+        if (rain > 0.01) { vec2 a = vec2(aspect, 1.0); vec3 d1 = drops(uv * a, vec2(9.0, 5.0), 0.05, rain * 0.22), d2 = drops(uv * a + 4.0, vec2(22.0, 12.0), 0.1, rain * 0.28);
+          uv -= (d1.xy + d2.xy) * 1.1; dm = max(d1.z, d2.z * 0.7); }   // a drop is a small lens: it shows the scene bent and flipped
+        vec3 c = texture2D(tColor, uv).rgb;
+        if (rain > 0.01) { c = mix(c, c * 1.04 + 0.015, dm * 0.35); }   // out of focus: just a faint, slightly brighter smear
+        c = mix(c, hazeColor * (0.55 + 0.45 * dot(c, vec3(0.33))), haze);
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c = mix(vec3(l), c, saturation * (1.0 - 0.35 * haze));
+        c = clamp((c - 0.5) * contrast * (1.0 - 0.25 * haze) + 0.5, 0.0, 1.0); c = mix(c, c * c * (3.0 - 2.0 * c), 0.25);
         c += vec3(warm, warm * 0.3, -warm) * (l - 0.35);                     // warm highlights, cool shadows
         vec2 q = vUv - 0.5; c *= 1.0 - vignette * smoothstep(0.25, 0.85, dot(q, q) * 2.2);
         gl_FragColor = vec4(c, 1.0); }` });

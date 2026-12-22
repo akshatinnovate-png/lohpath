@@ -58,6 +58,8 @@
       <button class="glass icon" id="v3back" title="Back to map"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button>
       <div class="glass v3title"><b id="v3name"></b><span id="v3sub"></span></div>
       <div class="spacer"></div>
+      <button class="glass v3wx" id="v3wx" title="Weather typical for this place, season and hour (not a live report). Click to choose."><svg viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 11 3.5 3.5 0 0 0 7 18z"/></svg><span><b id="v3wxl">Clear</b><small id="v3wxs">typical for now</small></span></button>
+      <button class="glass icon" id="v3snd" title="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path id="v3sndw" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg></button>
       <button class="glass icon" id="v3sun" title="Lighting: real time, day, night"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
       <button class="glass icon" id="v3full" title="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </div>
@@ -65,7 +67,7 @@
       <input type="range" id="v3prog" min="0" max="1000" value="0">
       <div class="v3row">
         <div class="v3speed"><b id="v3kmh">0</b><small>km/h</small><div id="v3time">--:--</div></div>
-        <div class="v3next"><b id="v3stn"></b><span id="v3eta"></span></div>
+        <div class="v3next"><b id="v3stn"></b><span id="v3eta"></span><span class="v3sig" id="v3sig"></span></div>
         <div class="v3near" id="v3near"></div>
         <button class="play" id="v3play" title="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
         <button class="rate" id="v3rate">1×</button>

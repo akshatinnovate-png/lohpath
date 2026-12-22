@@ -11,7 +11,13 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Frame, tileOf, sun, rng } from './geo.js';
 import { Dem, satellite } from './dem.js';
 import { TrackPath, resample, profile, TrackField, buildTrack, buildPlatforms } from './track.js';
-import { buildTrain, setNight } from './trainmodel.js';
+import { buildTrain, setNight, DETAIL_DIST, beamUniforms } from './trainmodel.js';
+import { climate, PRESETS, describe, wetU, wettable, Rain, RainShafts, Lightning, fogTheSky, skyU, cloudU, CLOUD_SHADOW } from './weather.js';
+import { NightSky } from './sky.js';
+import { TrainFx } from './fx.js';
+import { buildLineside } from './lineside.js';
+import { Sound } from './audio.js';
+import { buildPlatformLife } from './platformlife.js';
 import { buildStations } from './stations.js';
 import { AOPass, GradePass } from './post.js';
 import { buildScenery } from './scenery.js';
@@ -24,6 +30,15 @@ const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&
 
 // Farm field patchwork on open ground near the camera: parcels in rotated blocks, crop tints, bunds and furrows.
 // The 10 m imagery can't show these, and without them a plain has no texture gradient to read distance from.
+// The season on the ground: the monsoon turns vegetation lush; in the northern winter some parcels are mustard in flower
+const SEASON = `
+{
+  float veg = smoothstep(0.0, 0.06, diffuseColor.g - diffuseColor.r * 0.92);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.8, 1.12, 0.72), sGreen * (0.35 + 0.65 * veg));
+  vec2 mb = floor(vW.xz / vec2(52.0, 75.0)); float mh = fract(sin(dot(mb, vec2(41.3, 289.1))) * 43758.5453);
+  float lumM = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), openM = smoothstep(0.03, 0.07, lumM) * (1.0 - smoothstep(0.3, 0.45, lumM));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.46, 0.38, 0.05) * (0.85 + 0.3 * mh), sMustard * step(0.8, mh) * openM * (1.0 - smoothstep(1500.0, 3500.0, length(vW - cameraPosition))) * 0.8);
+}`;
 const FIELDS = `
 {
   float camD = length(vW - cameraPosition), nearF = 1.0 - smoothstep(1200.0, 3800.0, camD);
@@ -55,10 +70,18 @@ export class View3D {
     Object.assign(c, { enableDamping: true, dampingFactor: 0.08, minDistance: 6, maxDistance: 7000, maxPolarAngle: Math.PI * 0.495, zoomSpeed: 1.2, screenSpacePanning: false });
     c.addEventListener('start', () => { this.userMoved = performance.now(); $('#v3hint')?.classList.add('fade'); });
     // sky and sun
-    this.sky = new Sky(); this.sky.scale.setScalar(70000); this.sky.material.depthWrite = false; this.scene.add(this.sky);
+    this.sky = new Sky(); this.sky.scale.setScalar(70000); this.sky.material.depthWrite = false; this.sky.material.depthTest = false; this.sky.renderOrder = -1000; this.sky.frustumCulled = false; this.scene.add(this.sky); // drawn first as the background: its shader has no log depth, so depth-testing it washes the scene out
     const u = this.sky.material.uniforms; u.rayleigh.value = 1.4; u.mieCoefficient.value = 0.021; u.mieDirectionalG.value = 0.86;
     this.envScene = new THREE.Scene(); this.envSky = new Sky(); this.envSky.scale.setScalar(1000); this.envScene.add(this.envSky);
     for (const k of ['rayleigh', 'mieCoefficient', 'mieDirectionalG']) this.envSky.material.uniforms[k].value = u[k].value;
+    fogTheSky(this.sky.material);
+    // weather, the night sky, smoke and sparks, sound
+    this.rain = new Rain(); this.shafts = new RainShafts(); this.bolt = new Lightning(); this.scene.add(this.rain.mesh, this.shafts.mesh, this.bolt.mesh);
+    this.nightSky = new NightSky(this.scene); this.fx = new TrainFx(this.scene); this.sound = new Sound();
+    this.wxMode = localStorage.getItem('wx3d') || 'auto'; this.wx = { ...PRESETS.clear, season: 'dry' }; this.wxT = { ...PRESETS.clear }; this.lastWx = -1e9; this.lastT = performance.now();
+    this.terrU = { ...cloudU, sGreen: { value: 0 }, sMustard: { value: 0 } }; this.flashK = 0;
+    const wake = () => { this.sound.start(); this.sound.ac?.resume(); }; canvas.addEventListener('pointerdown', wake); addEventListener('keydown', e => { if (!this.running) return; wake();
+      if ((e.key === 'h' || e.key === 'H') && !e.target.closest?.('input,textarea')) this.sound.horn(this.focusDist ?? 0, true); });
     this.pmrem = new THREE.PMREMGenerator(r); this.envDir = new THREE.Vector3();
     this.sunLight = new THREE.DirectionalLight(0xfff2e0, 3); this.sunLight.castShadow = true;
     const sc = this.sunLight.shadow; sc.mapSize.set(4096, 4096); Object.assign(sc.camera, { left: -140, right: 140, top: 140, bottom: -140, near: 1, far: 3000 }); sc.bias = -0.0004; sc.normalBias = 0.5; sc.radius = 3; sc.blurSamples = 12;
@@ -159,9 +182,14 @@ export class View3D {
       const group = new THREE.Group(), inner = this.#terrain(frame, field, paths, ground, sat.inner), outer = this.#outer(frame, groundFar, sat.outer);
       const plats = (await this.#platforms()).filter(ll => Math.abs(frame.x(ll[0])) < R_IN + 200 && Math.abs(frame.z(ll[1])) < R_IN + 200), pc = plats.map(ll => [frame.x(ll[0]), frame.z(ll[1])]);
       const hasPlatform = (x, z) => pc.some(([a, b]) => Math.hypot(a - x, b - z) < 160);
-      group.add(inner.mesh, outer, buildTrack(paths, F), buildPlatforms(plats, frame, field, R_IN));
+      const platG = buildPlatforms(plats, frame, field, R_IN); group.add(inner.mesh, outer, buildTrack(paths, F), platG);
       const stations = buildStations(this.net, frame, field, inner.height, R_IN, hasPlatform);
       const scenery = buildScenery({ frame, field, height: inner.height, sat: sat.inner, sites: stations.userData.sites || [], R: R_IN, paths }); group.add(stations, scenery); group.userData.scenery = scenery;
+      try { const life = buildPlatformLife({ lines: [...(platG.userData.lines || []), ...(stations.userData.lines || [])], sites: stations.userData.sites || [] }); group.add(life); group.userData.life = life; this.lastBoards = 0; } catch (e) { console.warn('platform life', e); }
+      try { const ls = buildLineside({ paths, F, field, sites: stations.userData.sites || [], height: inner.height, R: R_IN }); group.add(ls); group.userData.lineside = ls; } catch (e) { console.warn('lineside', e); }
+      // rain darkens and glosses everything outdoors; puddles only on platforms and roads (flat, paved)
+      group.traverse(o => { const m = o.material; if (o.isMesh && m?.isMeshStandardMaterial && !m.userData.wettable && !m.transparent) wettable(m, { puddles: false, darken: 0.22 }); });
+      this.nightSky.setCities(this.#cities(frame, inner.height(0, 0)));
       // swap worlds, keeping the camera where it was in real space
       const old = this.world;
       if (old) { const dx = frame.x(old.frame.lon0), dz = frame.z(old.frame.lat0), shift = new THREE.Vector3(dx, 0, dz);
@@ -196,12 +224,12 @@ export class View3D {
       for (let i = 0; i < 65536; i++) { const v = 128 + (r() - 0.5) * 120; d.data.set([v, v, v, 255], 4 * i); } g.putImageData(d, 0, 0); g.filter = 'blur(1px)'; g.drawImage(c, 0, 0);
       View3D.detail = new THREE.CanvasTexture(c); View3D.detail.wrapS = View3D.detail.wrapT = THREE.RepeatWrapping; }
     m.onBeforeCompile = sh => {
-      sh.uniforms.detail = { value: View3D.detail };
+      sh.uniforms.detail = { value: View3D.detail }; Object.assign(sh.uniforms, this.terrU);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <fog_vertex>', '#include <fog_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;\nuniform sampler2D detail;')
-        .replace('#include <map_fragment>', '#include <map_fragment>\nfloat dd = texture2D(detail, vW.xz / 7.0).r * 0.55 + texture2D(detail, vW.xz / 61.0).r * 0.45;\nvec3 lum = vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));\ndiffuseColor.rgb = max(mix(lum, diffuseColor.rgb, 1.3), 0.0) * 1.22 * (0.62 + 0.76 * dd);\n' + FIELDS);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;\nuniform sampler2D detail;\nuniform float cTime, cCover, sGreen, sMustard; uniform vec3 cSun;' + CLOUD_SHADOW)
+        .replace('#include <map_fragment>', '#include <map_fragment>\nfloat dd = texture2D(detail, vW.xz / 7.0).r * 0.55 + texture2D(detail, vW.xz / 61.0).r * 0.45;\nvec3 lum = vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));\ndiffuseColor.rgb = max(mix(lum, diffuseColor.rgb, 1.3), 0.0) * 1.22 * (0.62 + 0.76 * dd);\n' + FIELDS + SEASON + '\ndiffuseColor.rgb *= cloudShade(vW);\n');
     };
-    return m;
+    return wettable(m, { darken: 0.2, pool: 0.74 });   // puddles only in the lowest few hollows of a field
   }
 
   // Inner terrain: 12.5 m grid, cut and filled around the track, satellite imagery with ground detail
@@ -252,7 +280,7 @@ export class View3D {
     return at(mm);
   }
   #y(x, z) { const t = this.world.field.nearest(x, z, 9); return t ? t.top : this.world.height(x, z) + 1.5; }
-  #placeTrains(ms, night) {
+  #placeTrains(ms, night, dt = 0) {
     const out = [], fx = this.world.frame;
     // trains waiting at the same station go on neighbouring tracks (the followed train keeps the timetable track)
     const lanes = new Map(), order = [...this.models].sort(([a], [b]) => (b === this.focus) - (a === this.focus) || a.localeCompare(b));
@@ -267,9 +295,18 @@ export class View3D {
         const c = front - off - car.len / 2, half = Math.max(1, car.len / 2 - 3.4), a = this.#routePoint(m.t, c + half), b = this.#routePoint(m.t, c - half);
         if (shift) { const ex = a[0] - b[0], ez = a[1] - b[1], el = Math.hypot(ex, ez) || 1, sx = -ez / el * shift, sz = ex / el * shift; a[0] += sx; a[1] += sz; b[0] += sx; b[1] += sz; }
         const ya = this.#y(a[0], a[1]), yb = this.#y(b[0], b[1]), dx = a[0] - b[0], dz = a[1] - b[1], dh = Math.hypot(dx, dz) || 1;
-        car.obj.position.set((a[0] + b[0]) / 2, (ya + yb) / 2, (a[1] + b[1]) / 2);
-        const flip = car.obj.userData.flip ? Math.PI : 0;
-        car.obj.rotation.set(0, Math.atan2(-dz, dx) + flip, Math.atan2(ya - yb, dh) * (flip ? -1 : 1), 'YZX');
+        // curvature from the heading change toward a point 12 m past the front bogie: coaches lean into curves on the
+        // cant, bogies turn under the body, and at speed the car rocks and bounces a little (more over bridges)
+        const ah = this.#routePoint(m.t, c + half + 12), y1 = Math.atan2(-dz, dx), y2 = Math.atan2(-(ah[1] - a[1]), ah[0] - a[0]);
+        let dy = y2 - y1; dy -= Math.round(dy / (2 * Math.PI)) * 2 * Math.PI; const kap = dy / (half + 12), v = st.v || 0, sp = Math.min(1, v / 90), tt = performance.now() / 1000 + off * 0.37;
+        car.kap = (car.kap ?? kap) + (kap - (car.kap ?? kap)) * Math.min(1, dt * 3); const onBridge = this.world.field.nearest(car.obj.position.x, car.obj.position.z, 6)?.kind === 1;
+        const roll = Math.max(-0.085, Math.min(0.085, -car.kap * 42)) * Math.min(1, 0.4 + v / 50) + sp * (0.006 * Math.sin(tt * 1.3) + 0.003 * Math.sin(tt * 3.7)) * (onBridge ? 1.8 : 1);
+        const bob = sp * (0.012 * Math.sin(tt * 5.1) + 0.006 * Math.sin(tt * 11.3)) * (onBridge ? 2.5 : 1) - (onBridge ? 0.02 * sp : 0);
+        car.obj.position.set((a[0] + b[0]) / 2, (ya + yb) / 2 + bob, (a[1] + b[1]) / 2);
+        const flip = car.obj.userData.flip ? Math.PI : 0, fs = flip ? -1 : 1;
+        car.obj.rotation.set(roll * fs, y1 + flip, Math.atan2(ya - yb, dh) * fs, 'YZX');
+        for (const bg of car.obj.userData.bogies || []) bg.rotation.y = car.kap * bg.userData.bx * fs * 0.9;
+        const near = car.obj.position.distanceTo(this.camera.position) < DETAIL_DIST; if (car.obj.userData.detail.visible !== near) { car.obj.userData.detail.visible = near; car.obj.userData.low.visible = !near; }
         off += car.len + car.gap;
       }
       if (m.night !== night) { setNight(m, night); m.night = night; }
@@ -285,7 +322,16 @@ export class View3D {
     if (!this.world) { this.renderer.render(this.scene, this.camera); return; }
     const ms = this.ctx.now();
     this.#refreshTrains(false);
-    const night = this.#light(ms), trains = this.#placeTrains(ms, night);
+    const nowT = performance.now(), dt = Math.min(0.1, (nowT - this.lastT) / 1000); this.lastT = nowT;
+    const night = this.#light(ms, dt), trains = this.#placeTrains(ms, night, dt), w = this.wx, day = 1 - night;
+    this.rain.update(dt, this.camera.position, w.rain, 0.2 + 0.8 * day + 3 * this.bolt.flash);
+    this.shafts.update(dt, this.camera, Math.max(w.storm, w.rain * 0.8, this.wx.season === 'monsoon' || this.wxT.season === 'monsoon' ? THREE.MathUtils.smoothstep(w.cloud, 0.55, 0.9) * 0.7 : 0) * (1 - w.fog) * (0.25 + 0.75 * day), { x: 3, y: 1 }, this.world.height, this.scene.fog.color);
+    const strike = this.bolt.update(dt, this.camera, w.storm, this.world.height); if (strike) this.sound.thunder(strike.dist);
+    this.fx.update(dt, trains, this.camera, { night, rain: w.rain, fog: w.fog, light: 0.15 + 0.85 * day });
+    this.#lineside(dt, trains);
+    const life = this.world.group.userData.life;
+    if (life) { life.userData.update(dt, istParts(ms).sec / 3600, night);
+      if (performance.now() - this.lastBoards > 20000) { this.lastBoards = performance.now(); life.userData.setTrains(code => this.#due(code, ms)); } }
     // follow the focus train: move target and camera together so the orbit is kept
     const fm = this.models.get(this.focus);
     if (fm?.group.visible) { const lead = fm.cars[0].obj.position, mid = fm.cars[Math.min(fm.cars.length - 1, 2)].obj.position, want = new THREE.Vector3().lerpVectors(lead, mid, 0.5).add(new THREE.Vector3(0, 2, 0));
@@ -310,11 +356,65 @@ export class View3D {
     if (el > 4000) { const fps = pf.n * 1000 / el; pf.n = 0; pf.t0 = performance.now();
       if (document.visibilityState === 'visible' && !this.building && fps < 24 && this.quality > 0) { this.quality--; localStorage.setItem('q3d', this.quality); this.#applyQuality(); } }
     if (performance.now() - (this.lastUi || 0) > 250) { this.lastUi = performance.now(); this.#ui(ms, fm, trains); }
+    this.#listen(dt, trains, fm, night);
+  }
+  // The next trains calling at a station, soonest first, with the coach order the boards show (engine end first)
+  #due(code, ms) {
+    const si = this.net.byCode.get(code); if (si == null) return [];
+    const out = [];
+    for (const st of this.net.running(ms)) { const t = st.t, k = t.st.indexOf(si); if (k < 0 || k < (st.at ?? st.seg)) continue;
+      const eta = runStart(st.run) + ((k ? t.arr[k] : t.dep[k]) + (st.delay || 0) * 60) * 1000 - ms; if (eta < -120000 || eta > 3 * 3600e3) continue;
+      const c = cls(t.cls), r = c.rake?.() || [], labels = c.kind === 'loco' || c.kind === 'toy' ? ['ENG', ...r, ...(c.push ? ['ENG'] : [])] : r;
+      out.push({ no: t.no, labels, eta }); }
+    return out.sort((a, b) => a.eta - b.eta);
+  }
+  // signals and crossings react to the trains in view; whistle boards sound the horn
+  #lineside(dt, trains) {
+    const ls = this.world.group.userData.lineside; if (!ls) return;
+    const list = trains.filter(m => m.group.visible).map(m => { const c = m.cars, P = o => [o.position.x, o.position.z], front = c[0].obj, dir = new THREE.Vector3(c[0].obj.userData.flip ? -1 : 1, 0, 0).applyQuaternion(front.quaternion);
+      const tip = front.position.clone().addScaledVector(dir, c[0].len / 2); return { no: m.t.no, v: m.state?.v || 0, pts: [[tip.x, tip.z], P(c[Math.floor(c.length / 2)].obj), P(c.at(-1).obj)], dir }; });
+    ls.userData.update(dt, list);
+    for (const e of ls.userData.whistles(list, performance.now())) this.sound.horn(Math.hypot(e.x - this.camera.position.x, e.z - this.camera.position.z), true);
+    const me = list.find(t => t.no === this.focus); this.sigAhead = me ? ls.userData.ahead(me.pts[0][0], me.pts[0][1], me.dir.x, me.dir.z) : null;
+  }
+  // what the camera hears: the nearest moving train's wheels, passing trains, rain, night and morning
+  #listen(dt, trains, fm, night) {
+    const cam = this.camera.position; let best = null, bd = Infinity;
+    for (const m of trains) { if (!m.group.visible) continue; let d = Infinity; for (const c of m.cars) d = Math.min(d, c.obj.position.distanceTo(cam)); m.camD = d;
+      if (d < bd) { bd = d; best = m; } if (m === fm) this.focusDist = d;
+      if (m.prevCamD != null && m.prevCamD > 60 && d <= 60 && (m.state?.v || 0) > 30) this.sound.whoosh(d, m.state.v); m.prevCamD = d; }
+    this.sound.update(dt, { v: best?.state?.v || 0, d: bd, icf: !!best?.cars[0]?.obj.userData.icf || !!best?.cars[1]?.obj.userData.icf, rain: this.wx.rain, night, day: 1 - night, koel: this.season?.koel || 0 });
+  }
+
+  // Glow on the night horizon toward the big towns around: busy stations within 150 km, merged per town
+  #cities(frame, y0) {
+    if (!this.stnBusy) { this.stnBusy = new Map(); for (const t of this.net.trains) for (const s of t.st) this.stnBusy.set(s, (this.stnBusy.get(s) || 0) + 1); }
+    const towns = [];
+    for (const [si, n] of [...this.stnBusy].sort((a, b) => b[1] - a[1])) { if (n < 90) break; const s = this.net.stations[si], x = frame.x(s.lon), z = frame.z(s.lat), d = Math.hypot(x, z);
+      if (d < 5000 || d > 150000) continue; const tw = towns.find(q => Math.hypot(q.x - x, q.z - z) < 15000); if (tw) { tw.n += n * 0.3; continue; } towns.push({ x, z, n, d }); }
+    return towns.slice(0, 10).map(({ x, z, n, d }) => { const D = Math.min(d, 14500), k = D / d, size = Math.min(12000, (1500 + n * 22) * Math.min(1.6, 30000 / d) * (D / 14500 + 0.3));   // inside the terrain ring, so hills and the horizon hide the lower half
+      return { x: x * k, z: z * k, y: y0, size }; });
+  }
+  // Weather: typical for the place, season and hour (or a preset), eased so changes roll in over a few seconds
+  #weather(ms, dt) {
+    const f = this.world.frame;
+    if (performance.now() - this.lastWx > 10000 || this.wxDirty) { this.lastWx = performance.now(); this.wxDirty = false;
+      const c = climate(f.lat0, f.lon0, ms); this.wxT = this.wxMode === 'auto' ? c : { ...PRESETS[this.wxMode], season: c.season };
+      const p = istParts(ms), d = new Date(ms + IST), doy = Math.floor((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5) + 1, hr = p.sec / 3600;
+      this.season = { green: c.season === 'monsoon' ? 1 : c.season === 'ne-monsoon' ? 0.5 : doy > 260 && doy < 320 ? 0.5 : 0,
+        mustard: f.lat0 > 22.5 && (doy > 340 || doy < 50) ? 1 : 0, koel: doy > 60 && doy < 180 && hr > 5 && hr < 10 ? 1 : 0 };
+      $('#v3wxl').textContent = describe(this.wxT); $('#v3wxs').textContent = this.wxMode === 'auto' ? 'typical here now · not live' : 'chosen by you · tap for auto'; $('#v3wx').classList.toggle('fixed', this.wxMode !== 'auto'); }
+    const w = this.wx, T = this.wxT, k = 1 - Math.exp(-dt / 3);
+    for (const key of ['fog', 'rain', 'dust', 'haze', 'cloud']) w[key] += ((T[key] || 0) - w[key]) * k;
+    const wetT = Math.max(T.wet || 0, T.rain || 0); w.wet += (wetT - w.wet) * (wetT > w.wet ? k : 1 - Math.exp(-dt / 60));   // wets fast, dries slowly
+    w.storm = T.storm && T.rain > 0.5 ? w.rain : 0;
+    this.terrU.sGreen.value += (this.season.green - this.terrU.sGreen.value) * k; this.terrU.sMustard.value += (this.season.mustard - this.terrU.sMustard.value) * k;
+    return w;
   }
 
   // Sun, sky, fog and exposure from the clock (or a fixed day / night)
-  #light(ms) {
-    const f = this.world.frame; let { az, alt } = sun(ms, f.lon0, f.lat0);
+  #light(ms, dt) {
+    const f = this.world.frame; let { az, alt } = sun(ms, f.lon0, f.lat0); const w = this.#weather(ms, dt);
     if (this.lightMode === 'day') { az = 140; alt = 50; } else if (this.lightMode === 'night') { az = 300; alt = -25; }
     const A = az * Math.PI / 180, E = alt * Math.PI / 180, dir = this.sunDir = new THREE.Vector3(Math.sin(A) * Math.cos(E), Math.sin(E), -Math.cos(A) * Math.cos(E)).normalize();
     const day = THREE.MathUtils.smoothstep(alt, -6, 8), golden = 1 - THREE.MathUtils.smoothstep(alt, 2, 25), night = 1 - THREE.MathUtils.smoothstep(alt, -8, 2);
@@ -322,11 +422,29 @@ export class View3D {
     if (dir.angleTo(this.envDir) > 0.01 || !this.scene.environment) { this.envDir.copy(dir); this.envSky.material.uniforms.sunPosition.value.copy(dir);
       this.scene.environment?.dispose(); this.scene.environment = this.pmrem.fromScene(this.envScene, 0.04).texture; }
     this.scene.environmentIntensity = 0.04 + 0.1 * day;
-    this.sunLight.intensity = 3.4 * THREE.MathUtils.smoothstep(alt, -1, 10); this.sunLight.color.setRGB(1, 0.93 - 0.25 * golden, 0.85 - 0.45 * golden);
-    this.hemi.intensity = 0.06 + 0.2 * day + 0.22 * night; this.hemi.color.setRGB(0.45 + 0.3 * day, 0.55 + 0.27 * day, 0.75 + 0.18 * day);
-    const fog = new THREE.Color().setRGB(0.03 + 0.7 * day, 0.04 + 0.74 * day, 0.07 + 0.78 * day); fog.lerp(new THREE.Color(0.95, 0.68, 0.48), golden * day * 0.5); this.scene.fog.color.copy(fog);
-    this.moon.intensity = 0.55 * night; this.world.group?.userData?.scenery?.userData.setNight?.(night);
-    this.renderer.toneMappingExposure = 0.46 + 0.36 * night; this.ao.strength = 0.9 * day + 0.4;
+    // weather: cloud dims and flattens the sun, fog and dust swallow it; dust turns the light ochre
+    const S = THREE.MathUtils.smoothstep, over = S(w.cloud, 0.35, 0.95), sunK = (1 - 0.85 * over) * (1 - 0.92 * w.fog) * (1 - 0.6 * w.dust) * (1 - 0.25 * w.haze);
+    this.sunLight.intensity = 3.4 * S(alt, -1, 10) * sunK; this.sunLight.color.setRGB(1, 0.93 - 0.25 * golden - 0.12 * w.dust, 0.85 - 0.45 * golden - 0.3 * w.dust);
+    const fl = this.bolt.flash * (0.25 + 0.75 * night);   // by day a strike barely lifts the light
+    this.hemi.intensity = 0.06 + 0.2 * day + 0.22 * night + day * (0.3 * over + 0.35 * w.fog + 0.2 * w.dust) + 2.5 * fl; this.hemi.color.setRGB(0.45 + 0.3 * day, 0.55 + 0.27 * day, 0.75 + 0.18 * day);
+    const fog = new THREE.Color().setRGB(0.03 + 0.7 * day, 0.04 + 0.74 * day, 0.07 + 0.78 * day); fog.lerp(new THREE.Color(0.95, 0.68, 0.48), golden * day * 0.5 * (1 - over));
+    fog.lerp(new THREE.Color(0.66, 0.68, 0.7).multiplyScalar(0.05 + 0.95 * day), Math.max(w.fog, 0.85 * w.rain, 0.6 * over));
+    fog.lerp(new THREE.Color(0.8, 0.62, 0.42).multiplyScalar(0.06 + 0.94 * day), w.dust);
+    if (night > 0.5 && w.fog > 0.1) fog.lerp(new THREE.Color(0.075, 0.065, 0.055), w.fog * night * 0.7);   // fog at night glows faintly with lamps
+    this.scene.fog.color.copy(fog); this.scene.fog.density = 1e-4 + 0.016 * Math.pow(w.fog, 1.6) + 0.0011 * w.rain + 0.0024 * w.dust + 0.0003 * w.haze;
+    skyU.fogSky.value = Math.min(1, Math.max(0.3 * night, 1.7 * w.fog + 1.1 * w.dust + 0.7 * w.rain + 0.35 * over));   // at night: a faint glow low in the sky
+    skyU.fogSkyCol.value.copy(fog).multiplyScalar(0.9 * (1 - 0.5 * w.rain) * (1 - 0.25 * over));   // storm skies are darker than the air below
+    skyU.flash.value = 0.6 * fl;
+    const su = this.sky.material.uniforms; su.cloudCoverage.value = (0.12 + 0.85 * w.cloud) * (1 - w.fog); su.cloudDensity.value = 0.35 + 0.55 * over; su.time.value += dt;
+    cloudU.cCover.value = w.cloud * (1 - w.fog) * (1 - over * 0.5); cloudU.cTime.value += dt; cloudU.cSun.value.copy(dir);
+    // the Moon lights the night in its real phase, from where it is in the sky
+    const ns = this.nightSky; ns.update(ms, f.lon0, f.lat0, this.camera, dir, { night, cloud: over, fog: w.fog });
+    this.moon.position.copy(ns.moonDir); this.moon.intensity = night * (0.1 + 0.75 * ns.moonLit * (1 - 0.8 * over) * (1 - w.fog));
+    this.world.group?.userData?.scenery?.userData.setNight?.(night);
+    wetU.value = w.wet; beamUniforms.k.value = night * (0.12 + 0.9 * w.fog + 0.35 * w.rain + 0.5 * w.dust) + 0.25 * w.fog * (1 - night);
+    const g = this.grade.mat.uniforms; g.rain.value = 0.75 * w.rain * (0.3 + 0.7 * day); g.time.value += dt; g.aspect.value = this.camera.aspect; g.haze.value = 0.4 * w.dust + 0.2 * w.fog * day + 0.15 * w.haze;
+    g.hazeColor.value.setRGB(0.85, 0.85, 0.85).lerp(new THREE.Color(0.95, 0.75, 0.5), w.dust / Math.max(0.01, w.dust + w.fog + w.haze));
+    this.renderer.toneMappingExposure = 0.46 + 0.36 * night + 0.1 * over * day; this.ao.strength = (0.9 * day + 0.4) * (1 - 0.4 * over);
     this.bloom.strength = 0.1 + 0.35 * night; this.bloom.threshold = 2.5 - 1.6 * night; this.bloom.radius = 0.35;
     return Math.round(night * 20) / 20;
   }
@@ -347,6 +465,8 @@ export class View3D {
       rows.sort((a, b) => a[0] - b[0]); this.nearby = rows.slice(0, 3);
       $('#v3near').innerHTML = this.nearby.map(([d, m, onc]) => `<div class="nr" data-no="${m.t.no}"><i style="background:${cls(m.t.cls).color}"></i><b>${m.t.no}</b> ${esc(m.t.name.slice(0, 22))}<span>${d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km'}${onc ? ' · <em>oncoming</em>' : ''}</span></div>`).join(''); }
     else $('#v3near').innerHTML = '';
+    const sa = this.sigAhead; $('#v3sig').innerHTML = sa && sa.a >= 0 ? (sa.sem ? `<i class="${sa.a ? 'g' : 'r'}"></i>` : [sa.a === 2 ? 'y' : '', sa.a === 3 ? 'g' : '', sa.a === 1 || sa.a === 2 ? 'y' : '', sa.a === 0 ? 'r' : ''].map(c => `<i class="${c}"></i>`).join('')) +
+      ` next signal ${['danger', 'caution', 'attention', 'clear'][sa.a]} · ${sa.d < 1000 ? Math.round(sa.d / 10) * 10 + ' m' : (sa.d / 1000).toFixed(1) + ' km'}` : '';
     $('#v3play').innerHTML = this.ctx.clock.paused ? '<svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>';
     $('#v3rate').textContent = this.ctx.clock.live ? 'Live' : `${this.ctx.clock.rate}×`;
   }
@@ -360,6 +480,13 @@ export class View3D {
       const run = st?.run || istParts(c.now()).date, tau = t.first + (t.last - t.first) * prog.value / 1000 + (st?.delay || 0) * 60; c.setClock({ live: false, at: runStart(run) + tau * 1000 }); };
     prog.onchange = () => { this.dragging = false; };
     $('#v3sun').onclick = () => { const L = ['real', 'day', 'night'], n = L[(L.indexOf(this.lightMode) + 1) % 3]; this.lightMode = n; c.toast(n === 'real' ? 'Lighting follows the clock' : n === 'day' ? 'Always daylight' : 'Always night'); };
+    $('#v3snd').classList.toggle('off', !this.sound.on); $('#v3snd').onclick = () => { const on = this.sound.toggle(); $('#v3snd').classList.toggle('off', !on); c.toast(on ? 'Sound on · H sounds the horn' : 'Sound off'); };
+    $('#v3wx').onclick = e => { e.stopPropagation(); let m = $('#wxmenu'); if (m) { m.remove(); return; }
+      m = document.createElement('div'); m.id = 'wxmenu'; m.className = 'wxmenu glass';
+      const L = [['auto', 'Typical for here and now', 'from season and hour'], ['clear', 'Clear', ''], ['fog', 'Winter fog', 'north India, Dec–Jan'], ['rain', 'Monsoon storm', 'Jun–Sep'], ['dust', 'Dust haze', 'Rajasthan, May–Jun']];
+      m.innerHTML = L.map(([k, a, b]) => `<button data-k="${k}" class="${this.wxMode === k ? 'on' : ''}"><span>${a}</span><small>${b}</small></button>`).join('');
+      m.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; this.wxMode = b.dataset.k; localStorage.setItem('wx3d', this.wxMode); this.wxDirty = true; m.remove(); };
+      $('#v3').appendChild(m); setTimeout(() => addEventListener('click', () => m.remove(), { once: true }), 0); };
     $('#v3full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
     $('#v3near').onclick = e => { const r = e.target.closest('.nr'); if (r) this.#follow(r.dataset.no); };
   }
@@ -380,4 +507,5 @@ export class View3D {
 
 const runStart = run => Date.UTC(Math.floor(run / 1e4), Math.floor(run / 100) % 100 - 1, run % 100) - IST;
 function dispose(o) { o.traverse(x => { x.geometry?.dispose(); const m = x.material; if (m) (Array.isArray(m) ? m : [m]).forEach(mm => { if (mm.map && !mm.map.userData?.shared) mm.map.dispose?.(); mm.dispose(); }); }); }
-function disposeTrain(m) { m.group.traverse(x => { if (x.material) (Array.isArray(x.material) ? x.material : [x.material]).forEach(mm => mm.dispose()); }); }
+// only each car's own paint and the tail lamp are per train; running gear, detail geometry and textures are shared
+function disposeTrain(m) { for (const c of m.cars) { c.obj.userData.mats.forEach(mm => mm.dispose()); c.obj.children[0]?.geometry?.dispose(); c.obj.children[1]?.geometry?.dispose(); c.obj.children[2]?.geometry?.dispose(); } m.tail?.material.dispose(); }

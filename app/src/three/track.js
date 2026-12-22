@@ -94,6 +94,7 @@ export function materials() {
     concrete: new THREE.MeshStandardMaterial({ map: concrete, roughness: 0.85 }),
     steel: new THREE.MeshStandardMaterial({ color: 0x8b96a3, metalness: 0.65, roughness: 0.4 }),
     arch: new THREE.MeshStandardMaterial({ color: 0xa33a2c, metalness: 0.5, roughness: 0.45 }),
+    truss: new THREE.MeshStandardMaterial({ color: 0x9ea6ae, metalness: 0.55, roughness: 0.5 }),   // the silver-grey of Indian river girders
     mast: new THREE.MeshStandardMaterial({ color: 0xa2a8b0, metalness: 0.75, roughness: 0.35 }),
     wire: new THREE.LineBasicMaterial({ color: 0x252525, transparent: true, opacity: 0.8 }),
     portal: new THREE.MeshStandardMaterial({ map: concrete, color: 0xc4b8a6, roughness: 0.9 }),
@@ -119,7 +120,7 @@ const runsOf = p => { const r = []; let a = 0; for (let i = 1; i <= p.n; i++) if
 
 // Every mesh for a set of paths, merged by material so the scene stays at a few dozen draw calls
 export function buildTrack(paths, F) {
-  const m = materials(), bins = { ballast: [], earth: [], rail: [], railWeb: [], concrete: [], steel: [], arch: [], portal: [] }, wires = [], masts = [], arms = [], darks = [];
+  const m = materials(), bins = { ballast: [], earth: [], rail: [], railWeb: [], concrete: [], steel: [], arch: [], portal: [], truss: [] }, wires = [], masts = [], arms = [], darks = [];
   for (const p of paths) {
     const hw = p.gauge / 2 + 0.036, bw = Math.min(1, p.gauge / 1.676 + 0.25);
     for (const [kind, a, b] of runsOf(p)) {
@@ -135,7 +136,7 @@ export function buildTrack(paths, F) {
     if (p.flags & F.electrified) catenary(p, masts, arms, wires);
   }
   const grp = new THREE.Group();
-  for (const [k, list] of Object.entries(bins)) if (list.length) { const mesh = new THREE.Mesh(mergeGeometries(list), m[k]); mesh.receiveShadow = true; mesh.castShadow = ['concrete', 'steel', 'arch', 'portal'].includes(k); grp.add(mesh); list.forEach(g => g.dispose()); }
+  for (const [k, list] of Object.entries(bins)) if (list.length) { const mesh = new THREE.Mesh(mergeGeometries(list), m[k]); mesh.receiveShadow = true; mesh.castShadow = ['concrete', 'steel', 'arch', 'portal', 'truss'].includes(k); grp.add(mesh); list.forEach(g => g.dispose()); }
   if (darks.length) grp.add(new THREE.Mesh(mergeGeometries(darks), m.dark));
   const inst = (geo, list) => { if (!list.length) return; const im = new THREE.InstancedMesh(geo, m.mast, list.length); list.forEach((mx, i) => im.setMatrixAt(i, mx)); im.castShadow = true; grp.add(im); };
   inst(new THREE.BoxGeometry(0.28, 9, 0.28).translate(0, 4.5 - 1.8, 0), masts); inst(new THREE.BoxGeometry(0.1, 0.1, 3.4).translate(0, 0, 1.7), arms);
@@ -162,6 +163,7 @@ function bridge(p, a, b, bins) {
   bins.steel.push(sweep(p, [[-3.62, -1.4], [-3.62, -0.3], [-3.5, -0.3], [-3.5, -1.4]], a, b, 10), sweep(p, [[3.5, -1.4], [3.5, -0.3], [3.62, -0.3], [3.62, -1.4]], a, b, 10));
   let deep = 0; for (let i = a; i <= b; i++) deep = Math.max(deep, p.y[i] - p.g[i]);
   const len = (b - a) * STEP, arch = deep > 60 && len > 200 && len < 2500, i0 = a + Math.round((b - a) * 0.1), i1 = b - Math.round((b - a) * 0.1);
+  if (len > 110 && deep < 30) return truss(p, a, b, bins);   // long and low: a river crossing
   for (let i = a + 3; i < b - 1; i += 6) { const h = p.y[i] - 2.9 - p.g[i]; if (h < 1) continue;
     if (arch && i > i0 && i < i1) { const foot = archY(p, i, i0, i1); if (p.y[i] - 3 - foot < 2) continue;
       for (const s of [-1, 1]) bins.steel.push(column(p, i, s * 2.6, foot, p.y[i] - 2.9, 0.7)); continue; }
@@ -169,6 +171,31 @@ function bridge(p, a, b, bins) {
   if (arch) for (const s of [-1, 1]) { const pts = [];
     for (let k = 0; k <= 64; k++) { const i = Math.round(i0 + (i1 - i0) * k / 64); pts.push(new THREE.Vector3(...side(p, i, s * 3.0, archY(p, i, i0, i1)))); }
     bins.arch.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 128, 1.3, 8, false)); }
+}
+// River crossings: through-truss spans of about 48 m (Pratt pattern: verticals, diagonals falling toward mid-span,
+// inclined end posts, portal frames and X-bracing overhead) on wide piers standing in the riverbed
+function truss(p, a, b, bins) {
+  const n = Math.max(1, Math.round((b - a) / 12)), span = (b - a) / n, H = 8.4, O = 3.95, B = -1.0;
+  const P = (i, o, y) => { const k = Math.max(0, Math.min(p.n - 1, Math.round(i))); return new THREE.Vector3(...side(p, k, o, p.y[k] + y)); };
+  const up = new THREE.Vector3(0, 1, 0), alt = new THREE.Vector3(1, 0, 0), m = new THREE.Matrix4();
+  const mem = (A, C, w = 0.42, h = 0.42) => { const L = A.distanceTo(C); if (L < 0.2) return; const g = new THREE.BoxGeometry(w, h, L);
+    const dir = C.clone().sub(A).normalize(); m.lookAt(A, C, Math.abs(dir.y) > 0.95 ? alt : up); m.setPosition(A.clone().add(C).multiplyScalar(0.5)); bins.truss.push(g.applyMatrix4(m)); };
+  for (let s = 0; s < n; s++) { const i0 = a + s * span, I = k => i0 + span * k / 6;
+    for (const o of [-O, O]) {
+      for (let k = 0; k < 6; k++) mem(P(I(k), o, B), P(I(k + 1), o, B), 0.5, 0.7);                      // bottom chord
+      for (let k = 1; k < 5; k++) mem(P(I(k), o, H), P(I(k + 1), o, H), 0.55, 0.55);                     // top chord
+      mem(P(I(0), o, B), P(I(1), o, H), 0.55, 0.55); mem(P(I(6), o, B), P(I(5), o, H), 0.55, 0.55);       // end posts
+      for (let k = 1; k < 6; k++) mem(P(I(k), o, B), P(I(k), o, H), 0.32, 0.32);                         // verticals
+      for (const k of [1, 2]) mem(P(I(k), o, H), P(I(k + 1), o, B), 0.3, 0.3);                           // diagonals
+      for (const k of [4, 5]) mem(P(I(k), o, H), P(I(k - 1), o, B), 0.3, 0.3); }
+    for (let k = 1; k < 6; k++) mem(P(I(k), -O, H), P(I(k), O, H), 0.25, 0.35);                          // top struts
+    for (let k = 1; k < 5; k++) { mem(P(I(k), -O, H), P(I(k + 1), O, H), 0.14, 0.14); mem(P(I(k), O, H), P(I(k + 1), -O, H), 0.14, 0.14); }
+    for (const k of [1, 5]) { mem(P(I(k), -O, H - 1.1), P(I(k), O, H - 1.1), 0.3, 0.9);                  // portal frames with knee braces
+      for (const o of [-1, 1]) mem(P(I(k), o * O, H - 2.6), P(I(k), o * (O - 1.4), H - 1.5), 0.2, 0.2); }
+    // a pier with a pointed cutwater at each span joint
+    const j = Math.round(i0), h = p.y[j] - 2.9 - p.g[j]; if (h > 0.5) bins.concrete.push(column(p, j, 0, p.g[j] - 3, p.y[j] - 2.9, 3.0, 9.5));
+  }
+  const j = b, h = p.y[j] - 2.9 - p.g[j]; if (h > 0.5) bins.concrete.push(column(p, j, 0, p.g[j] - 3, p.y[j] - 2.9, 3.0, 9.5));
 }
 const archY = (p, i, i0, i1) => { const f = (i - i0) / (i1 - i0), foot = Math.min(p.g[i0], p.g[i1]) + 2, crown = Math.min(p.y[i0], p.y[Math.round((i0 + i1) / 2)], p.y[i1]) - 6; return foot + (crown - foot) * (1 - (2 * f - 1) ** 2); };
 function side(p, i, o, y) { const i0 = Math.max(0, i - 1), i1 = Math.min(p.n - 1, i + 1), dx = p.x[i1] - p.x[i0], dz = p.z[i1] - p.z[i0], L = Math.hypot(dx, dz) || 1; return [p.x[i] - dz / L * o, y, p.z[i] + dx / L * o]; }
@@ -186,18 +213,24 @@ function portal(p, i, dir, bins, darks) {
 
 // Platforms from OSM: closed outlines are extruded; centre lines become 7 m wide platforms, 0.84 m above rail
 export function buildPlatforms(list, frame, field, R) {
-  const m = materials(), geos = [], roofs = [];
+  const m = materials(), geos = [], roofs = [], lines = [];
   for (const ll of list) {
     const pts = []; for (let i = 0; i < ll.length; i += 2) pts.push([frame.x(ll[i]), frame.z(ll[i + 1])]);
     if (pts.every(([x, z]) => Math.abs(x) > R || Math.abs(z) > R)) continue;
     const c = pts.reduce((a, q) => [a[0] + q[0] / pts.length, a[1] + q[1] / pts.length], [0, 0]), t = field.nearest(c[0], c[1], 45); if (!t) continue;
     const top = t.top + 0.84;
     let shape;
-    if (ll.closed && pts.length >= 4) shape = new THREE.Shape(pts.slice(0, -1).map(([x, z]) => new THREE.Vector2(x, -z)));
+    if (ll.closed && pts.length >= 4) { shape = new THREE.Shape(pts.slice(0, -1).map(([x, z]) => new THREE.Vector2(x, -z)));
+      // the outline's long axis stands in for a centre line
+      let sxx = 0, szz = 0, sxz = 0; for (const [x, z] of pts) { sxx += (x - c[0]) ** 2; szz += (z - c[1]) ** 2; sxz += (x - c[0]) * (z - c[1]); }
+      const ang = 0.5 * Math.atan2(2 * sxz, sxx - szz), ux = Math.cos(ang), uz = Math.sin(ang); let lo = 0, hi = 0, wlo = 0, whi = 0;
+      for (const [x, z] of pts) { const u = (x - c[0]) * ux + (z - c[1]) * uz, v = -(x - c[0]) * uz + (z - c[1]) * ux; lo = Math.min(lo, u); hi = Math.max(hi, u); wlo = Math.min(wlo, v); whi = Math.max(whi, v); }
+      if (hi - lo > 40) lines.push({ pts: [[c[0] + ux * lo, c[1] + uz * lo], [c[0] + ux * hi, c[1] + uz * hi]], top, w: Math.min(14, whi - wlo), canopy: false }); }
     else if (pts.length >= 2) { const L = [], Rr = []; for (let i = 0; i < pts.length; i++) { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
         L.push(new THREE.Vector2(pts[i][0] + dz / l * 3.5, -(pts[i][1] - dx / l * 3.5))); Rr.push(new THREE.Vector2(pts[i][0] - dz / l * 3.5, -(pts[i][1] + dx / l * 3.5))); }
       shape = new THREE.Shape([...L, ...Rr.reverse()]);
       const len = pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]), 0);
+      if (len > 40) lines.push({ pts, top, w: 7, canopy: len > 120 });
       if (len > 120) { // a canopy over the middle third of long platforms
         const mid = Math.floor(pts.length / 2), a = pts[Math.max(0, mid - 1)], b = pts[Math.min(pts.length - 1, mid + 1)], yaw = Math.atan2(b[0] - a[0], b[1] - a[1]), cl = Math.min(160, len / 3);
         roofs.push(new THREE.BoxGeometry(6.5, 0.15, cl).rotateY(yaw).translate(pts[mid][0], top + 4.2, pts[mid][1]));
@@ -208,5 +241,6 @@ export function buildPlatforms(list, frame, field, R) {
   const grp = new THREE.Group();
   if (geos.length) { const mesh = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ color: 0xcfc8ba, roughness: 0.8 })); mesh.receiveShadow = mesh.castShadow = true; grp.add(mesh); }
   if (roofs.length) { const r = new THREE.Mesh(mergeGeometries(roofs.map(g => (g.deleteAttribute('uv'), g))), m.roof); r.castShadow = r.receiveShadow = true; grp.add(r); }
+  grp.userData.lines = lines;
   return grp;
 }

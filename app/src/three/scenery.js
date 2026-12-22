@@ -31,7 +31,7 @@ function palmGeo() {
 }
 
 // Pick ground cover from the satellite colour under a point: 'green' vegetation, 'soil', 'water', 'built'
-function sampler(sat, frame) {
+export function sampler(sat, frame) {
   if (!sat?.real) return () => 'soil';
   const W = sat.canvas.width, H = sat.canvas.height, pix = sat.g.getImageData(0, 0, W, H).data;
   return (x, z) => { const [u, v] = sat.uv(frame.lon(x), frame.lat(z)), px = Math.min(W - 1, Math.max(0, Math.floor(u * W))), py = Math.min(H - 1, Math.max(0, Math.floor((1 - v) * H))), q = 4 * (py * W + px);

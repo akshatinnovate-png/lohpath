@@ -153,7 +153,7 @@ export function buildStations(net, frame, field, height, R, hasPlatform) {
     const side = hi <= -lo ? 1 : -1, edge = side > 0 ? hi : -lo, far = side > 0 ? lo : -hi; // local z: tracks span [far, edge]
     const big = isJunction(s), design = SPECIAL[s.code] || (big ? junction : small), K = kit(side), grp = new THREE.Group(), tex = boardTex(s), y0 = t.top;
     const ctx = { L: big ? 520 : 260, far: far - edge,
-      platform: (len, z0, z1) => { if (hasPlatform(ox + nx * side * (edge + 6), oz + nz * side * (edge + 6))) return; K.box('platform', len, 0.84 + 1.5, z1 - z0, 0, -1.5, (z0 + z1) / 2); K.box('white', len, 0.02, 0.3, 0, 0.84, z0 + 0.2); },
+      platform: (len, z0, z1) => { if (hasPlatform(ox + nx * side * (edge + 6), oz + nz * side * (edge + 6))) return; ctx.made = { len, z0, z1 }; K.box('platform', len, 0.84 + 1.5, z1 - z0, 0, -1.5, (z0 + z1) / 2); K.box('white', len, 0.02, 0.3, 0, 0.84, z0 + 0.2); },
       boards: xs => xs.forEach(x => board(grp, tex, side, 5.5, x, 3.0, 6)),
       facade: (x, y, z, w) => { const b = board(grp, tex, side, w, x, y, z, false); b.position.y = y; },
     };
@@ -163,6 +163,8 @@ export function buildStations(net, frame, field, height, R, hasPlatform) {
     grp.position.set(ox + nx * edge * side, y0 - 0.3, oz + nz * edge * side);
     grp.rotation.y = Math.atan2(-uz, ux);
     grp.userData.station = s.code; all.add(grp);
+    if (ctx.made) { const { len, z0, z1 } = ctx.made, c = (z0 + z1) / 2, x = grp.position.x + nx * side * c, z = grp.position.z + nz * side * c;   // its centre line, for the people on it
+      (all.userData.lines ||= []).push({ pts: [[x - ux * len / 2, z - uz * len / 2], [x + ux * len / 2, z + uz * len / 2]], top: y0 - 0.3 + 0.84, w: z1 - z0, canopy: big }); }
     (all.userData.sites ||= []).push({ code: s.code, x: grp.position.x, z: grp.position.z, ux, uz, nx: nx * side, nz: nz * side, big, weekly: s.n });
   }
   return all;
