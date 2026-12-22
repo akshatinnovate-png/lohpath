@@ -12,6 +12,7 @@ import { Frame, tileOf, sun, rng } from './geo.js';
 import { Dem, satellite } from './dem.js';
 import { TrackPath, resample, profile, TrackField, buildTrack, buildPlatforms } from './track.js';
 import { buildTrain, setNight, DETAIL_DIST, beamUniforms } from './trainmodel.js';
+import { skinU } from './trainskin.js';
 import { climate, PRESETS, describe, wetU, wettable, Rain, RainShafts, Lightning, fogTheSky, skyU, cloudU, CLOUD_SHADOW } from './weather.js';
 import { NightSky } from './sky.js';
 import { TrainFx } from './fx.js';
@@ -269,7 +270,7 @@ export class View3D {
     for (const st of this.net.running(ms)) { const x = f.x(st.lon), z = f.z(st.lat); if (Math.abs(x) > R_IN + 400 || Math.abs(z) > R_IN + 400) continue; list.push([Math.hypot(x - tg.x, z - tg.z), st.t.no]); }
     list.sort((a, b) => a[0] - b[0]); const want = new Set(list.slice(0, MAX_TRAINS).map(x => x[1])); if (this.focus) want.add(this.focus);
     for (const [no, m] of this.models) if (!want.has(no)) { this.scene.remove(m.group); disposeTrain(m); this.models.delete(no); }
-    for (const no of want) if (!this.models.has(no)) { const t = this.net.byNo.get(no), m = buildTrain(t.cls); m.t = t; m.group.userData.no = no; this.models.set(no, m); this.scene.add(m.group); }
+    for (const no of want) if (!this.models.has(no)) { const t = this.net.byNo.get(no), S_ = this.net.stations, m = buildTrain(t.cls, { info: { no: t.no, name: t.name, from: S_[t.st[0]], to: S_[t.st.at(-1)] } }); m.t = t; m.group.userData.no = no; this.models.set(no, m); this.scene.add(m.group); }
   }
   // A point on a train's route by route metres, extended straight past either end
   #routePoint(t, mm) {
@@ -290,6 +291,7 @@ export class View3D {
       m.group.visible = true; m.state = st;
       let shift = 0; if (st.phase !== 'run') { const k = m.t.st[st.at ?? st.seg], n = lanes.get(k) || 0; lanes.set(k, n + 1); shift = n ? (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 5.3 : 0; }
       const L = this.net.routeLen(m.t), front = Math.max(m.length, Math.min(L, this.net.along(st) + m.length / 2));
+      m.roll?.((st.v || 0) / 3.6 * dt);
       let off = 0;
       for (const car of m.cars) {
         const c = front - off - car.len / 2, half = Math.max(1, car.len / 2 - 3.4), a = this.#routePoint(m.t, c + half), b = this.#routePoint(m.t, c - half);
@@ -324,6 +326,7 @@ export class View3D {
     this.#refreshTrains(false);
     const nowT = performance.now(), dt = Math.min(0.1, (nowT - this.lastT) / 1000); this.lastT = nowT;
     const night = this.#light(ms, dt), trains = this.#placeTrains(ms, night, dt), w = this.wx, day = 1 - night;
+    skinU.hour.value = this.lightMode === 'real' ? istParts(ms).sec / 3600 : this.lightMode === 'day' ? 12 : 21; skinU.dayl.value = day;
     this.rain.update(dt, this.camera.position, w.rain, 0.2 + 0.8 * day + 3 * this.bolt.flash);
     this.shafts.update(dt, this.camera, Math.max(w.storm, w.rain * 0.8, this.wx.season === 'monsoon' || this.wxT.season === 'monsoon' ? THREE.MathUtils.smoothstep(w.cloud, 0.55, 0.9) * 0.7 : 0) * (1 - w.fog) * (0.25 + 0.75 * day), { x: 3, y: 1 }, this.world.height, this.scene.fog.color);
     const strike = this.bolt.update(dt, this.camera, w.storm, this.world.height); if (strike) this.sound.thunder(strike.dist);
@@ -445,16 +448,22 @@ export class View3D {
     const g = this.grade.mat.uniforms; g.rain.value = 0.75 * w.rain * (0.3 + 0.7 * day); g.time.value += dt; g.aspect.value = this.camera.aspect; g.haze.value = 0.4 * w.dust + 0.2 * w.fog * day + 0.15 * w.haze;
     g.hazeColor.value.setRGB(0.85, 0.85, 0.85).lerp(new THREE.Color(0.95, 0.75, 0.5), w.dust / Math.max(0.01, w.dust + w.fog + w.haze));
     this.renderer.toneMappingExposure = 0.46 + 0.36 * night + 0.1 * over * day; this.ao.strength = (0.9 * day + 0.4) * (1 - 0.4 * over);
-    this.bloom.strength = 0.1 + 0.35 * night; this.bloom.threshold = 2.5 - 1.6 * night; this.bloom.radius = 0.35;
+    this.bloom.strength = 0.035 + 0.415 * night; this.bloom.threshold = 2.5 - 1.6 * night; this.bloom.radius = 0.35;
     return Math.round(night * 20) / 20;
   }
 
   // ---------- bottom bar ----------
+  // where the position comes from: a live report and its age, or the timetable alone
+  #source(no) {
+    const r = this.ctx.live?.()?.rec.get(no), min = r ? Math.max(0, Math.round((Date.now() - r.at) / 60000)) : 0;
+    if (r && this.ctx.clock.live && min < 180) return `live · reported ${min < 1 ? 'just now' : min < 60 ? min + ' min ago' : Math.floor(min / 60) + ' h ago'}`;
+    return this.ctx.hasKey?.() ? 'timetable estimate · no live report yet' : 'timetable estimate · no live key';
+  }
   #ui(ms, fm, trains) {
     const t = fm?.t || this.net.byNo.get(this.focus);
     if (!t) { $('#v3time').textContent = fmtTime(istParts(ms).sec) + (this.ctx.clock.live ? '' : ' ●'); $('#v3kmh').textContent = '–'; $('#v3near').innerHTML = ''; $('#v3rate').textContent = this.ctx.clock.live ? 'Live' : `${this.ctx.clock.rate}×`; return; } const st = fm?.state, p = istParts(ms), ob = this.ctx.onboard();
     $('#v3kmh').textContent = st ? Math.round(st.v) : '–'; $('#v3time').textContent = fmtTime(p.sec) + (this.ctx.clock.live ? '' : ' ●');
-    $('#v3sub').textContent = `${cls(t.cls).label}${ob?.no === t.no ? ' · GPS' + (st?.estimating ? ' (estimating)' : '') : ' · timetable estimate'}${st?.delay ? ` · ${st.delay > 0 ? '+' : ''}${Math.round(st.delay)} min` : ''}`;
+    $('#v3sub').textContent = `${cls(t.cls).label}${ob?.no === t.no ? ' · GPS' + (st?.estimating ? ' (estimating)' : '') : ' · ' + this.#source(t.no)}${st?.delay ? ` · ${st.delay > 0 ? '+' : ''}${Math.round(st.delay)} min` : ''}`;
     if (st) { const nx = st.phase === 'halt' || st.phase === 'ready' ? st.at ?? st.seg : st.next, s = this.net.stations[t.st[nx]], runMs = runStart(st.run), arr = runMs + ((nx ? t.arr[nx] : t.dep[nx]) + (st.delay || 0) * 60) * 1000, mins = Math.round((arr - ms) / 60000);
       $('#v3stn').textContent = s?.name || ''; $('#v3eta').textContent = st.phase === 'halt' ? `at platform · departs ${fmtTime((t.dep[nx] + (st.delay || 0) * 60) % 86400)}` : st.phase === 'arrived' ? 'arrived' : `${fmtTime(((arr - runMs) / 1000) % 86400)} · in ${mins < 60 ? mins + ' min' : Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min'}`;
       if (!this.dragging) { const tau = (ms - runMs) / 1000 - (st.delay || 0) * 60; $('#v3prog').value = Math.round(1000 * Math.max(0, Math.min(1, (tau - t.first) / (t.last - t.first)))); } }
@@ -508,4 +517,4 @@ export class View3D {
 const runStart = run => Date.UTC(Math.floor(run / 1e4), Math.floor(run / 100) % 100 - 1, run % 100) - IST;
 function dispose(o) { o.traverse(x => { x.geometry?.dispose(); const m = x.material; if (m) (Array.isArray(m) ? m : [m]).forEach(mm => { if (mm.map && !mm.map.userData?.shared) mm.map.dispose?.(); mm.dispose(); }); }); }
 // only each car's own paint and the tail lamp are per train; running gear, detail geometry and textures are shared
-function disposeTrain(m) { for (const c of m.cars) { c.obj.userData.mats.forEach(mm => mm.dispose()); c.obj.children[0]?.geometry?.dispose(); c.obj.children[1]?.geometry?.dispose(); c.obj.children[2]?.geometry?.dispose(); } m.tail?.material.dispose(); }
+function disposeTrain(m) { for (const c of m.cars) { c.obj.userData.mats.forEach(mm => mm.dispose()); c.obj.children[0]?.geometry?.dispose(); c.obj.children[1]?.geometry?.dispose(); c.obj.children[2]?.geometry?.dispose(); } m.tail?.material.dispose(); m.group.traverse(o => { if (o.userData.own) o.geometry.dispose(); }); m.letters?.dispose(); m.wheels?.forEach(w => w.dispose()); }

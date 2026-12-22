@@ -282,7 +282,7 @@ let view3d = null;
 async function open3d(no, station) {
   $('#v3load').hidden = false; $('#v3').hidden = false; $('#three').hidden = false;
   const { View3D } = await import('./three/view.js');
-  view3d = view3d || new View3D($('#three'), { net, pack, now, stateOf, setClock, clock: S.clock, toast, onboard: () => S.onboard });
+  view3d = view3d || new View3D($('#three'), { net, pack, now, stateOf, setClock, clock: S.clock, toast, onboard: () => S.onboard, live: () => live, hasKey: () => !!S.settings.liveKey && !S.settings.offline });
   document.body.classList.add('in3d'); await (station ? view3d.openStation(station) : view3d.open(no));
 }
 function close3d() { view3d?.close(); $('#v3').hidden = true; $('#three').hidden = true; document.body.classList.remove('in3d'); }
@@ -381,5 +381,5 @@ function wire() {
   window.addEventListener('hashchange', () => { if (location.hash.startsWith('#train=') && location.hash.slice(7) !== S.sel) select(location.hash.slice(7)); });
   window.lohpath?.onOpenTrain?.(no => select(no));
 }
-window.__lohpath = { S, select, open3d, close3d, get view() { return view3d; }, get net() { return net; }, get map() { return M?.map; }, demo };
+window.__lohpath = { hero: async (...a) => (await import('./three/hero.js')).heroImage(...a), S, select, open3d, close3d, get view() { return view3d; }, get net() { return net; }, get map() { return M?.map; }, demo };
 boot().catch(e => { console.error(e); document.body.insertAdjacentHTML('beforeend', `<div class="toast">Could not start: ${esc(e.message)}</div>`); });

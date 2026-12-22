@@ -2,13 +2,13 @@
 // in a studio at golden hour on a stretch of ballasted track, then kept as an image. No photos, so nothing to license.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { buildTrain } from './trainmodel.js';
+import { buildTrain, setNight } from './trainmodel.js';
 
 const cache = new Map();
 let renderer;
 
-export async function heroImage(clsKey, { w = 1280, h = 720 } = {}) {
-  const key = `${clsKey}:${w}x${h}`; if (cache.has(key)) return cache.get(key);
+export async function heroImage(clsKey, { w = 1280, h = 720, from = [14, 4.2, 15.5], look = [-10, 2.4, 0], fov = 30, night = 0, cars = 5, info = null } = {}) {
+  const key = JSON.stringify([clsKey, w, h, from, look, fov, night, cars, info]); if (cache.has(key)) return cache.get(key);
   renderer ||= new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: false });
   const r = renderer; r.setPixelRatio(1); r.setSize(w, h, false); r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.95;
   r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
@@ -29,8 +29,8 @@ export async function heroImage(clsKey, { w = 1280, h = 720 } = {}) {
   for (const z of [-0.84, 0.84]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(400, 0.17, 0.08), new THREE.MeshStandardMaterial({ color: 0xb9bcc2, metalness: 0.9, roughness: 0.3 })); rail.position.set(0, 0.74, z); scene.add(rail); }
 
   // the train: loco and the first coaches, laid along +x with the nose toward the camera
-  const tr = buildTrain(clsKey, { focus: true }); let x = 0;
-  tr.cars.slice(0, 5).forEach(c => { c.obj.position.set(x - c.len / 2, 0.83, 0); if (c.obj.userData.flip) c.obj.rotation.y = Math.PI; c.obj.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } }); scene.add(c.obj); x -= c.len + c.gap; });
+  const tr = buildTrain(clsKey, { focus: true, info }); let x = 0; if (night) setNight(tr, night);
+  tr.cars.slice(...(cars < 0 ? [cars] : [0, cars])).forEach(c => { c.obj.position.set(x - c.len / 2, 0.83, 0); if (c.obj.userData.flip) c.obj.rotation.y = Math.PI; c.obj.userData.low.visible = false; c.obj.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } }); scene.add(c.obj); x -= c.len + c.gap; });
 
   // golden-hour key from behind-left, cool fill, rim
   const sun = new THREE.DirectionalLight(0xffc58a, 3.4); sun.position.set(-40, 22, -30); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
@@ -39,7 +39,7 @@ export async function heroImage(clsKey, { w = 1280, h = 720 } = {}) {
   const rim = new THREE.DirectionalLight(0xfff0dd, 1.4); rim.position.set(-10, 8, 30);
   scene.add(sun, fill, rim, new THREE.HemisphereLight(0x9cb8c0, 0x2a2a22, 0.35));
 
-  const cam = new THREE.PerspectiveCamera(30, w / h, 0.5, 600); cam.position.set(14, 4.2, 15.5); cam.lookAt(-10, 2.4, 0);
+  const cam = new THREE.PerspectiveCamera(fov, w / h, 0.1, 600); cam.position.set(...from); cam.lookAt(...look);
   r.render(scene, cam);
   const url = r.domElement.toDataURL('image/jpeg', 0.92);
   // train materials are shared with the 3D view, so only the studio's own resources are freed
