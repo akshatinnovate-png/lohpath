@@ -6,7 +6,7 @@ import { cls } from './classes.js';
 const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fmtIn = m => m < 1 ? 'now' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 // The timetable cuts names at 15 characters; finish the common words it cuts
-export const prettyName = n => n.replace(/\bExpres?$|\bExp$|\bExpr$/i, 'Express').replace(/\bSupfst\b|\bSf\b/gi, 'Superfast').replace(/\bSpl$/i, 'Special').replace(/\bPass$|\bPassen?g?e?r?$/i, 'Passenger').replace(/\bJn\b/g, 'Junction');
+export const prettyName = n => n.replace(/\bRaj$/i, 'Rajdhani').replace(/\bAc\b/g, 'AC').replace(/\bSf Exp\b/i, 'Superfast Express').replace(/\bExpres?$|\bExp$|\bExpr$/i, 'Express').replace(/\bSupfst\b|\bSf\b/gi, 'Superfast').replace(/\bSpl$/i, 'Special').replace(/\bPass$|\bPassen?g?e?r?$/i, 'Passenger').replace(/\bJn\b/g, 'Junction');
 const short = n => n.replace(/\bJunction\b/, 'Jn').replace(/\bTerminus\b/, 'T').replace(/\bCentral\b/, 'Ctrl');
 const delayWord = d => d == null ? 'Timetable' : Math.abs(d) < 1 ? 'On time' : d > 0 ? `+${Math.round(d)} min` : `${Math.round(d)} min`;
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -67,7 +67,7 @@ export function createUi(ctx) {
     const eta = s && nst ? runMs + ((nx ? t.arr[nx] : t.dep[nx]) + (s.delay || 0) * 60) * 1000 : 0, mins = Math.max(0, Math.round((eta - now()) / 60000));
     $('#tc-v').textContent = s ? Math.round(s.v) : '–';
     $('#tc-d').textContent = delayWord(delay); $('#tc-d').className = delay > 1 ? 'late' : delay != null ? 'ontime' : '';
-    $('#tc-src').textContent = onb ? 'from your GPS' : lv ? `live · ${new Date(lv.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : 'estimate';
+    $('#tc-src').textContent = onb ? 'from your GPS' : delay != null ? `live · ${new Date(lv.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : 'estimate';
     $('#tc-n').textContent = s ? (s.phase === 'arrived' ? 'Arrived' : short(nst?.name || '')) : 'Not running';
     $('#tc-eta').textContent = s && s.phase !== 'arrived' ? (s.phase === 'halt' ? 'at platform now' : `${fmtTime(((eta - runMs) / 1000) % DAY)} · in ${fmtIn(mins)}`) : '';
     $('#tc-km').textContent = Math.round(done / 1000).toLocaleString('en-IN'); $('#tc-of').textContent = `of ${Math.round(total / 1000).toLocaleString('en-IN')} km`;
@@ -136,7 +136,7 @@ export function createUi(ctx) {
         <path d="${smooth(P.map((v, h) => [X(h), Y(v)]))}" style="stroke:var(--gold)" stroke-width="1.8" fill="none"/>
         ${[0, 6, 12, 18, 24].map(h => `<text x="${X(h)}" y="118" text-anchor="middle">${String(h % 24).padStart(2, '0')}:00</text>`).join('')}
         <g transform="translate(${X(hNow).toFixed(1)},0)"><line y1="12" y2="96" style="stroke:var(--accent)" stroke-width="1.4"/><circle cy="12" r="4" style="fill:var(--accent)"/></g></svg>`; }
-    $('#w-left').innerHTML = `<div class="w glass wg"><div class="w-h">Live coverage</div><div class="w-s">${liveN ? `${liveN.toLocaleString('en-IN')} trains reporting` : 'Timetable positions · add a live key in Settings'}</div>
+    $('#w-left').innerHTML = `<div class="w glass wg"><div class="w-h">Live coverage</div><div class="w-s">${liveN ? `${liveN.toLocaleString('en-IN')} train${liveN === 1 ? '' : 's'} with a live report` : ctx.liveHint()}</div>
       <div class="wg-g">${gauge(cov, { color: 'var(--ok)' })}<div class="wg-v">${cov.toFixed(1)}<small>%</small></div></div></div>`;
     $('#w-right').innerHTML = `<div class="w glass wp"><div class="w-h">India now</div><div class="w-big"><span>${run.length.toLocaleString('en-IN')}</span><small>trains on the network · ${moving.toLocaleString('en-IN')} moving</small></div>${chart}</div>`;
   }
@@ -146,13 +146,18 @@ export function createUi(ctx) {
     const t = net.byNo.get(no); if (!t) return;
     document.body.classList.add('sheet-open'); $('#sheet').hidden = false;
     $('#sh-title').textContent = 'Train details'; $('#sh-hero').innerHTML = `<div class="sh-shimmer"></div>`;
+    $('#sheet').dataset.no = no;
     ctx.renderDetails(true);
     $('#sh-scroll').scrollTop = 0;
     try { const { heroImage } = await import('./three/hero.js'); const url = await heroImage(t.cls);
-      if (cur === no || $('#sheet').dataset.no === no) $('#sh-hero').innerHTML = `<img src="${url}" alt=""><div class="sh-cap"><b>${esc(prettyName(t.name))}</b><span>${t.no} · ${cls(t.cls).label}</span></div>`; } catch (e) { console.warn('hero', e); $('#sh-hero').innerHTML = ''; }
-    $('#sheet').dataset.no = no;
+      if ($('#sheet').dataset.no === no) $('#sh-hero').innerHTML = `<img src="${url}" alt=""><div class="sh-cap"><b>${esc(prettyName(t.name))}</b><span>${t.no} · ${cls(t.cls).label}</span></div>`; } catch (e) { console.warn('hero', e); $('#sh-hero').innerHTML = ''; }
   }
-  function closeSheet() { document.body.classList.remove('sheet-open'); $('#sheet').hidden = true; }
+  // a station's board uses the same sheet
+  function openStation(st) {
+    cur = null; document.body.classList.remove('has-train'); document.body.classList.add('sheet-open'); lastFull = 0;
+    $('#sheet').hidden = false; $('#sheet').dataset.no = ''; $('#sh-title').textContent = 'Station'; $('#sh-hero').innerHTML = ''; $('#sh-scroll').scrollTop = 0;
+  }
+  function closeSheet() { $('#sheet').dataset.no = ''; document.body.classList.remove('sheet-open'); $('#sheet').hidden = true; }
 
   // previous runs of this train: timetable dates, with the live delay we recorded for each run (stored on this PC)
   function historyTab(t) {
@@ -164,7 +169,7 @@ export function createUi(ctx) {
     return `<div class="note">Runs in the last three weeks. Delays come from live reports this PC received, kept for 60 days. Full history for every train needs the provider's history plan.</div>${rows.join('') || '<div class="note">This train did not run in the last three weeks.</div>'}`;
   }
 
-  $('#sh-back').onclick = closeSheet;
+  $('#sh-back').onclick = closeSheet; $('#sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
-  return { showTrain, hideTrain, update, openSheet, closeSheet, historyTab, get current() { return cur; } };
+  return { showTrain, hideTrain, update, openSheet, openStation, closeSheet, historyTab, get current() { return cur; } };
 }

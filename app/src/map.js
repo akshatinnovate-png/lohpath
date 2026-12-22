@@ -2,6 +2,10 @@
 import * as maplibregl from 'maplibre-gl';
 import { CLASSES } from './classes.js';
 
+// MapLibre works out its worker's address only for http(s) pages; the desktop app is served from app://, so say where it is.
+// Without the worker nothing vector is drawn: no trains, tracks, stations or borders.
+maplibregl.setWorkerUrl(new URL('./maplibre-gl-worker.mjs', import.meta.url).href);
+
 const FONT = ['Klokantech Noto Sans Regular'], BOLD = ['Klokantech Noto Sans Bold'];
 
 // Top-down train icon, drawn once per type; rotated by the map to the train's heading (pointing up = north)
@@ -48,8 +52,9 @@ export function createMap(el, pack, { onTrain, onStation, onMove }) {
       },
       layers: [
         { id: 'bg', type: 'background', paint: { 'background-color': '#06110f' } },
+        // zoomed out the free mosaic shows its seams (it was stitched from different seasons), so it is muted there and trains stand out
         // satellite imagery, graded toward deep teal: lifted contrast, darker blacks, gentle saturation
-        { id: 'sat', type: 'raster', source: 'satellite', paint: { 'raster-opacity': 1, 'raster-saturation': 0.12, 'raster-contrast': 0.22, 'raster-brightness-min': 0.0, 'raster-brightness-max': 0.86, 'raster-hue-rotate': -10, 'raster-fade-duration': 300 } },
+        { id: 'sat', type: 'raster', source: 'satellite', paint: { 'raster-opacity': 1, 'raster-saturation': ['interpolate', ['linear'], ['zoom'], 5, -0.55, 8, 0.12], 'raster-contrast': ['interpolate', ['linear'], ['zoom'], 5, -0.15, 8, 0.22], 'raster-brightness-min': 0.0, 'raster-brightness-max': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 8, 0.86], 'raster-hue-rotate': -10, 'raster-fade-duration': 300 } },
         { id: 'hills', type: 'hillshade', source: 'relief', paint: { 'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 4, 0.55, 10, 0.3], 'hillshade-shadow-color': 'rgba(0,10,8,0.75)', 'hillshade-highlight-color': 'rgba(210,240,225,0.18)', 'hillshade-accent-color': 'rgba(0,20,15,0.4)', 'hillshade-illumination-direction': 315 } },
         // everything outside India sinks into the dark so the country reads first
         { id: 'mask', type: 'fill', source: 'mask', paint: { 'fill-color': '#030a09', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 4, 0.78, 9, 0.6, 12, 0.35] } },
@@ -66,7 +71,7 @@ export function createMap(el, pack, { onTrain, onStation, onMove }) {
             'line-width': ['interpolate', ['linear'], ['zoom'], 3.5, 0.3, 6, 0.6, 9, 1.1, 13, 2.2, 16, 4.5],
             'line-opacity': ['interpolate', ['linear'], ['zoom'], 3.5, 0.32, 7, 0.45, 11, 0.7],
             'line-dasharray': ['case', ['get', 'cons'], ['literal', [2, 2]], ['literal', [1, 0]]] } },
-        { id: 'bridges', type: 'line', source: 'tracks', minzoom: 11, filter: ['get', 'bridge'], paint: { 'line-color': '#a9b9dd', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2, 16, 7], 'line-gap-width': 2, 'line-opacity': 0.5 } },
+        { id: 'bridges', type: 'line', source: 'tracks', minzoom: 11, filter: ['all', ['get', 'bridge'], ['!', ['get', 'metro']]], paint: { 'line-color': '#a9b9dd', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2, 16, 7], 'line-gap-width': 2, 'line-opacity': 0.5 } },
         { id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 7, 12, 16], 'line-opacity': 0.14, 'line-blur': 6 } },
         { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['case', ['get', 'done'], '#ff6a3d', '#ffffff'], 'line-opacity': ['case', ['get', 'done'], 0.95, 0.8], 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 1.6, 12, 3.2], 'line-dasharray': ['case', ['get', 'approx'], ['literal', [1.5, 1.5]], ['literal', [1, 0]]] } },
         { id: 'stations', type: 'circle', source: 'stations', filter: ['>=', ['zoom'], ['case', ['>', ['get', 'n'], 200], 5, ['>', ['get', 'n'], 60], 7, ['>', ['get', 'n'], 15], 9, 11]],
@@ -75,14 +80,14 @@ export function createMap(el, pack, { onTrain, onStation, onMove }) {
           layout: { 'text-field': ['get', 'name'], 'text-font': BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 4, 11.5, 10, 13.5], 'text-offset': [0, 1.1], 'text-anchor': 'top', 'symbol-sort-key': ['-', ['get', 'n']], 'text-padding': 4 },
           paint: { 'text-color': '#f2f5f1', 'text-halo-color': 'rgba(3,12,10,0.85)', 'text-halo-width': 1.4, 'text-halo-blur': 0.6 } },
         { id: 'train-halo', type: 'circle', source: 'trains', maxzoom: 9.5, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 4, 9, 9], 'circle-color': ['get', 'color'], 'circle-opacity': ['case', ['get', 'dim'], 0.05, 0.16], 'circle-blur': 1 } },
-        { id: 'train-dots', type: 'circle', source: 'trains', maxzoom: 9.5, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 1.6, 9, 3.6], 'circle-color': ['get', 'color'], 'circle-opacity': ['case', ['get', 'dim'], 0.4, 1], 'circle-stroke-color': 'rgba(255,255,255,0.75)', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, 0, 8, 0.6] } },
+        { id: 'train-dots', type: 'circle', source: 'trains', maxzoom: 9.5, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 2.1, 7, 3.4, 9.5, 5], 'circle-color': ['get', 'color'], 'circle-opacity': ['case', ['get', 'dim'], 0.4, 1], 'circle-stroke-color': 'rgba(255,255,255,0.75)', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, 0, 8, 0.6] } },
         { id: 'trains', type: 'symbol', source: 'trains', minzoom: 9.5,
           layout: { 'icon-image': ['concat', 't-', ['get', 'cls'], ['case', ['get', 'sel'], '-sel', '']], 'icon-rotate': ['get', 'hd'], 'icon-rotation-alignment': 'map',
-            'icon-size': ['interpolate', ['linear'], ['zoom'], 3.5, ['case', ['get', 'sel'], 0.42, 0.24], 7, ['case', ['get', 'sel'], 0.55, 0.34], 12, 0.55, 16, 0.8],
+            'icon-size': ['interpolate', ['linear'], ['zoom'], 9.5, 0.95, 12, 1.25, 16, 1.9],
             'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['case', ['get', 'sel'], 1e6, ['get', 'z']], 'symbol-z-order': 'source' },
           paint: { 'icon-opacity': ['case', ['get', 'dim'], 0.35, 1] } },
         { id: 'train-labels', type: 'symbol', source: 'trains', minzoom: 10, filter: ['!', ['get', 'sel']],
-          layout: { 'text-field': ['get', 'no'], 'text-font': BOLD, 'text-size': 11, 'text-offset': [0, -2.2], 'text-anchor': 'bottom', 'text-optional': true },
+          layout: { 'text-field': ['get', 'no'], 'text-font': BOLD, 'text-size': 11, 'text-offset': [0, -2.4], 'text-anchor': 'bottom', 'text-optional': true },
           paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(3,12,10,0.85)', 'text-halo-width': 1.4 } },
         { id: 'me-acc', type: 'circle', source: 'me', paint: { 'circle-radius': 18, 'circle-color': '#34d399', 'circle-opacity': 0.18 } },
         { id: 'me', type: 'circle', source: 'me', paint: { 'circle-radius': 7, 'circle-color': '#34d399', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5 } },

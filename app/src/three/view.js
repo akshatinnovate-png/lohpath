@@ -1,5 +1,6 @@
 // The 3D view: one orbit camera around a train, real terrain and imagery, every nearby track, and every nearby train
 // on its own line (so oncoming and overtaking trains are visible). Sun, sky and night lighting follow the clock.
+import { prettyName } from '../ui.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
@@ -131,7 +132,7 @@ export class View3D {
     let st = this.ctx.stateOf(no);
     if (!st) { const s = this.net.stations[t.st[0]]; st = { t, lon: s.lon, lat: s.lat, hd: 0, v: 0, phase: 'ready', seg: 0, s: 0, idle: true };
       this.ctx.toast(`${no} is not running right now. Showing it at ${s.name}; change the time to see it move.`, 6000); }
-    $('#v3name').textContent = `${t.no} ${t.name}`; $('#v3sub').textContent = cls(t.cls).label;
+    $('#v3name').textContent = `${t.no} ${prettyName(t.name)}`; $('#v3sub').textContent = cls(t.cls).label;
     this.running = true; this.#loop();
     while (this.building) await new Promise(r => setTimeout(r, 100));
     if (!this.world || Math.hypot(this.world.frame.x(st.lon), this.world.frame.z(st.lat)) > RECENTER) await this.#build(st.lon, st.lat);
@@ -499,7 +500,7 @@ export class View3D {
     $('#v3full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
     $('#v3near').onclick = e => { const r = e.target.closest('.nr'); if (r) this.#follow(r.dataset.no); };
   }
-  #follow(no) { this.focus = no; const t = this.net.byNo.get(no); $('#v3name').textContent = `${t.no} ${t.name}`; this.#refreshTrains(true); this.ctx.toast(`Following ${t.no} ${t.name}`); }
+  #follow(no) { this.focus = no; const t = this.net.byNo.get(no); $('#v3name').textContent = `${t.no} ${prettyName(t.name)}`; this.#refreshTrains(true); this.ctx.toast(`Following ${t.no} ${t.name}`); }
   #pick(e) {
     const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), this.camera);
     const hit = ray.intersectObjects([...this.models.values()].map(m => m.group), true)[0]; if (!hit) return;

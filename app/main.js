@@ -17,11 +17,11 @@ app.whenReady().then(() => {
     return srv.handle(new Request(u.toString().replace(/^app:/, 'http:'), req)); });
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0b1526', title: 'Lohpath', show: false, autoHideMenuBar: true,
-    icon: join(here, 'build', 'icon.png'), webPreferences: { contextIsolation: true, sandbox: true } });
+    icon: join(here, 'build', 'icon.png'), webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: !process.env.LOHPATH_SMOKE } });
   const smoke = process.env.LOHPATH_SMOKE; // automated check: load hidden, report what the page shows, quit
   if (smoke) win.webContents.once('did-finish-load', () => setTimeout(async () => {
-    const r = await win.webContents.executeJavaScript(`JSON.stringify({ count: document.querySelector('#count')?.textContent, trains: window.__lohpath?.net?.trains.length, map: !!window.__lohpath?.map?.loaded() })`).catch(e => String(e));
-    process.stdout.write('SMOKE ' + r + '\n'); app.exit(0); }, +smoke || 15000));
+    const r = await win.webContents.executeJavaScript(`JSON.stringify({ count: document.querySelector('#count')?.textContent, trains: window.__lohpath?.net?.trains.length, map: !!window.__lohpath?.map?.loaded(), trainsOnMap: window.__lohpath?.map?.querySourceFeatures('trains').length, tracksOnMap: window.__lohpath?.map?.querySourceFeatures('tracks').length })`).catch(e => String(e));
+    process.stdout.write('SMOKE ' + r + '\n'); let ok = false; try { const j = JSON.parse(r); ok = j.trainsOnMap > 0 && j.tracksOnMap > 0; } catch {} app.exit(ok ? 0 : 1); }, +smoke || 15000));
   else win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) e.preventDefault(); });

@@ -1,7 +1,7 @@
 {
   "name": "lohpath",
   "productName": "Lohpath",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Every passenger train in India on one live map, and in 3D.",
   "main": "main.js",
   "type": "module",

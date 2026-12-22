@@ -48,7 +48,8 @@ async function boot() {
   $('#about').onclick = e => { e.preventDefault(); about(); };
   S.settings = await api('api/settings').catch(() => ({}));
   if (S.settings.imageryInfo) { M.setImagery(S.settings.imageryInfo); window.__imagery = S.settings.imageryInfo; updateCredit(); }
-  ui = createUi({ net, now, stateOf, live, onboard: () => S.onboard, open3d, deselect, running: () => running,
+  ui = createUi({ net, now, stateOf, live, onboard: () => S.onboard, open3d, deselect, running: () => running.filter(s => !S.hidden.has(s.t.cls)),
+    liveHint: () => S.settings.offline ? 'Offline mode is on · timetable positions' : S.settings.liveKey ? 'Open a train to get its live delay' : 'Timetable positions · add a live key in Settings',
     toggleFollow: () => { S.follow = !S.follow; }, isFollow: () => S.follow, renderDetails: renderTrain });
   wire(); tick(); setInterval(tick, 250); // the clock runs even before the map has drawn (or while it is hidden behind 3D)
   M.map.on('load', () => { lastFull = 0; tick(); });
@@ -102,6 +103,7 @@ function search(q) {
 // ---------- train panel ----------
 function select(no, { fly = true } = {}) {
   const t = net.byNo.get(no); if (!t) return toast(`Train ${no} is not in the timetable.`);
+  if (S.sel !== no) S.follow = false; ui.closeSheet(); $('#pop').hidden = true;
   S.sel = no; S.station = null; $('#results').innerHTML = ''; $('#q').value = '';
   history.replaceState(null, '', `#train=${no}`);
   const s = stateOf(no);
@@ -130,14 +132,15 @@ function renderTrain(full) {
   const t = net.byNo.get(S.sel), s = stateOf(S.sel), c = cls(t.cls), from = net.stations[t.st[0]], to = net.stations[t.st.at(-1)];
   const total = net.routeLen(t), done = s ? net.along(s) : 0, pct = Math.min(100, 100 * done / total), lv = live.fresh(t.no, 3 * 3600e3), lvRun = lv && (!lv.run || lv.run === s?.run) ? lv : null;
   if (s && s.seg !== lastSeg) { lastSeg = s.seg; drawRoute(t, s); }
-  const next = s ? net.stations[t.st[s.next]] : null, nextT = s ? t.arr[s.next] + (s.delay || 0) * 60 : 0;
+  const here = s && (s.phase === 'halt' || s.phase === 'ready') ? s.at ?? s.seg : -1,
+    next = s ? net.stations[t.st[here >= 0 ? here : s.next]] : null, nextT = s ? (here >= 0 ? t.dep[here] : t.arr[s.next]) + (s.delay || 0) * 60 : 0, etaTxt = m => `${here >= 0 ? 'departs ' : ''}${fmtTime(nextT)} · in ${fmtIn(m)}`;
   const runStart = s ? s.run : null, onb = S.onboard?.no === t.no;
   const inMin = s ? Math.max(0, Math.round((nextT - secsIntoRun(s.run)) / 60)) : 0;
   const delay = onb ? s?.delay : lvRun ? lvRun.min : null;
   if (!full && $('#d-speed')) { // fast path: just the numbers
     $('#d-speed').textContent = s ? `≈${Math.round(s.v)}` : '–';
     $('#d-prog').style.width = pct + '%'; $('#d-knob').style.left = pct + '%'; $('#d-km').textContent = `${Math.round(done / 1000).toLocaleString('en-IN')} of ${Math.round(total / 1000).toLocaleString('en-IN')} km`;
-    if (next) { $('#d-next').textContent = next.name; $('#d-eta').textContent = `${fmtTime(nextT)} · in ${fmtIn(inMin)}`; }
+    if (next) { $('#d-next').textContent = next.name; $('#d-eta').textContent = s.phase === 'arrived' ? '' : etaTxt(inMin); $('#d-nl').textContent = here >= 0 ? 'At platform' : s.phase === 'arrived' ? 'Arrived' : 'Next stop'; }
     if (onb) $('#d-gps').innerHTML = gpsLine(s);
     const src = sourceLine(t, lvRun, onb); if (src !== lastSrc) $('#d-src').innerHTML = lastSrc = src;
     return;
@@ -156,7 +159,7 @@ function renderTrain(full) {
   ${onb ? `<div class="onboard-banner"><b>Onboard · GPS only</b> <span id="d-gps">${gpsLine(s)}</span></div>` : ''}
   <div class="stats">
     <div><b id="d-speed">${s ? `≈${Math.round(s.v)}` : '–'}</b><small>km/h</small></div>
-    <div><small>Next stop</small><b id="d-next" style="font-size:16px">${next ? esc(next.name) : status}</b><small id="d-eta">${next && s?.phase !== 'arrived' ? `${fmtTime(nextT)} · in ${fmtIn(inMin)}` : ''}</small></div>
+    <div><small id="d-nl">${here >= 0 ? 'At platform' : s?.phase === 'arrived' ? 'Arrived' : 'Next stop'}</small><b id="d-next" style="font-size:16px">${next ? esc(next.name) : status}</b><small id="d-eta">${next && s?.phase !== 'arrived' ? etaTxt(inMin) : ''}</small></div>
     <div><b class="${delay > 1 ? 'late' : 'ontime'}">${delay == null ? '–' : delayTxt(delay)}</b><small>${onb ? 'from GPS' : lvRun ? 'Live report' : 'Timetable'}</small></div>
   </div>
   <div class="actions">
@@ -219,20 +222,21 @@ function statsTab(t, s) {
 // ---------- station board ----------
 function showStation(code) {
   const i = net.byCode.get(code), st = net.stations[i]; if (!st) return;
-  S.station = code; S.sel = null; S.follow = false; M.setRoute({ type: 'FeatureCollection', features: [] });
+  S.station = code; S.sel = null; S.follow = false; M.setSelected(null); $('#results').innerHTML = ''; $('#q').value = ''; $('#pop').hidden = true;
+  history.replaceState(null, '', '#'); ui.openStation(st); M.setRoute({ type: 'FeatureCollection', features: [] });
   M.map.flyTo({ center: [st.lon, st.lat], zoom: Math.max(M.map.getZoom(), 11), duration: 1000 });
   const t0 = now(), p = istParts(t0), rows = [];
   for (const t of net.trains) { const k = t.st.indexOf(i); if (k < 0) continue;
     for (let back = 0; back <= Math.ceil(t.last / DAY); back++) { const d = new Date(Date.UTC(Math.floor(p.date / 1e4), Math.floor(p.date / 100) % 100 - 1, p.date % 100 - back)), ds = d.getUTCFullYear() * 1e4 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
-      if (!net.runsOn(t, ds)) continue; const when = (k ? t.arr[k] : t.dep[k]) - back * DAY - p.sec + (net.delay.get(t.no)?.min || 0) * 60;
+      if (!net.runsOn(t, ds)) continue; const when = (k ? t.arr[k] : t.dep[k]) - back * DAY - p.sec + (net.delay.get(t.no)?.run === ds ? net.delay.get(t.no).min : 0) * 60;
       if (when > -600 && when < 4 * 3600) rows.push({ t, k, when, at: p.sec + when }); } }
   rows.sort((a, b) => a.when - b.when);
   $('#results').innerHTML = '';
   $('#detail').innerHTML = `<div class="dhead"><div class="dtop"><span class="badge" style="background:#475569">${st.code}</span><span><button id="d-close">✕</button></span></div>
     <div class="dname">${esc(st.name)}</div><div class="dline">${st.n} trains a week pass through${st.state ? ' · ' + esc(st.state) : ''}${st.osm ? '' : ' · position approximate'}</div><div class="acts" style="margin-top:10px"><button class="btn primary" id="st-3d">View in 3D</button></div></div>
     <div class="sect">Next 4 hours</div>${rows.slice(0, 60).map(r => { const c = cls(r.t.cls), last = r.k === r.t.st.length - 1;
-      return `<div class="res" data-t="${r.t.no}"><span class="no">${fmtTime(r.at)}</span><div style="flex:1"><div>${r.t.no} ${esc(r.t.name)}</div><div class="meta">${last ? 'from ' + esc(net.stations[r.t.st[0]].name) : 'to ' + esc(net.stations[r.t.st.at(-1)].name)}${r.when < 0 ? ' · now' : ''}</div></div><span class="badge" style="background:${c.color}">${c.label}</span></div>`; }).join('') || '<div class="note">No trains in the next 4 hours.</div>'}`;
-  $('#d-close').onclick = () => { S.station = null; $('#detail').innerHTML = ''; };
+      return `<div class="res" data-t="${r.t.no}"><span class="no">${fmtTime(r.at)}</span><div style="flex:1"><div>${r.t.no} ${esc(prettyName(r.t.name))}</div><div class="meta">${last ? 'from ' + esc(net.stations[r.t.st[0]].name) : 'to ' + esc(net.stations[r.t.st.at(-1)].name)}${r.when < 0 ? ' · now' : ''}</div></div><span class="badge" style="background:${c.color}">${c.label}</span></div>`; }).join('') || '<div class="note">No trains in the next 4 hours.</div>'}`;
+  $('#d-close').onclick = () => ui.closeSheet();
   $('#st-3d').onclick = () => open3d(null, code);
   document.querySelectorAll('#detail .res').forEach(e => e.onclick = () => select(e.dataset.t));
 }
@@ -285,6 +289,7 @@ const demo = { h: null, stop() { clearInterval(this.h); this.h = null; },
 // ---------- 3D ----------
 let view3d = null;
 async function open3d(no, station) {
+  ui.closeSheet(); $('#pop').hidden = true;
   $('#v3load').hidden = false; $('#v3').hidden = false; $('#three').hidden = false;
   const { View3D } = await import('./three/view.js');
   view3d = view3d || new View3D($('#three'), { net, pack, now, stateOf, setClock, clock: S.clock, toast, onboard: () => S.onboard, live: () => live, liveWhy: () => S.settings.offline ? 'offline mode is on' : !S.settings.liveKey ? 'no live key' : live.paused || 'asking RailRadar…' });
@@ -377,11 +382,12 @@ function wire() {
   const q = $('#q'); q.oninput = () => search(q.value);
   q.onkeydown = e => { if (e.key === 'Enter') { const f = $('#results .res'); if (f) f.click(); } if (e.key === 'Escape') { q.value = ''; search(''); } };
   $('#results').onclick = e => { const r = e.target.closest('.res'); if (!r) return; r.dataset.t ? select(r.dataset.t) : showStation(r.dataset.s); };
-  document.addEventListener('keydown', e => { if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); } if (e.key === 'Escape' && !$('#v3').hidden) close3d(); });
+  document.addEventListener('keydown', e => { if (e.key === '/' && $('#v3').hidden && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) { e.preventDefault(); q.focus(); } if (e.key === 'Escape' && !$('#v3').hidden) close3d(); });
   $('#clockBtn').onclick = () => popover('time'); $('#filterBtn').onclick = () => popover('filter'); $('#layersBtn').onclick = () => popover('layers'); $('#settingsBtn').onclick = () => popover('settings');
   $('#indiaBtn').onclick = () => M.map.flyTo({ center: [80.5, 22.8], zoom: 4.3, pitch: 0, bearing: 0 });
   $('#nearBtn').onclick = () => { if (S.gpsFix) M.map.flyTo({ center: [S.gpsFix.lon, S.gpsFix.lat], zoom: 11 }); else toast('No GPS yet. Connect your phone in Settings.'); };
   $('#v3back').onclick = close3d;
+  M.map.on('dragstart', () => { if (S.follow) { S.follow = false; toast('Stopped following'); } }); // dragging the map means you want to look elsewhere
   M.map.on('click', e => { if (!e.originalEvent.cancelBubble) $('#pop').hidden = true; });
   window.addEventListener('hashchange', () => { if (location.hash.startsWith('#train=') && location.hash.slice(7) !== S.sel) select(location.hash.slice(7)); });
   window.lohpath?.onOpenTrain?.(no => select(no));
