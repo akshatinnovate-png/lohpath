@@ -13,6 +13,7 @@ import { skinBody, wheelMaterial, roomOf, ROOM, lettering, decals, spill } from 
 const SIDE_TOP = 3.5, FLOOR = 1.15, V_SIDE = 0.38;
 const LEN = { lhb: 23.54, icf: 21.34, dd: 23.54, vb: 23.0, emu: 20.7, toy: 8.2, loco: 20.6 };
 export const DETAIL_DIST = 260;
+const TOY = 0.66;
 
 // Half cross-section (right side, bottom to roof centre): [z, y]. Mirrored for the left.
 const PROFILES = {
@@ -130,8 +131,8 @@ function locoArt(lc) {
     // louvres: dark slots that sit back, with a raised frame
     for (let x = W * 0.25; x < W * 0.75; x += 46) { s.fillStyle = shade(lc.body, 0.62); s.fillRect(x, yOf(3.4, H), 30, yOf(2.4, H) - yOf(3.4, H));
       c.h.fillStyle = grey(170); c.h.fillRect(x - 3, yOf(3.4, H) - 3, 36, yOf(2.4, H) - yOf(3.4, H) + 6); for (let y = yOf(3.4, H); y < yOf(2.4, H); y += 6) { c.h.fillStyle = grey(60); c.h.fillRect(x, y, 30, 3); c.h.fillStyle = grey(140); c.h.fillRect(x, y + 3, 30, 3); } }
-    s.font = 'bold 30px "Segoe UI", sans-serif'; s.fillStyle = lc.band; s.textAlign = 'center'; s.fillText(lc.label, W / 2, yOf(1.55, H));
-    s.font = '700 17px "Nirmala UI", "Segoe UI", sans-serif'; for (const x of [W * 0.2, W * 0.8]) s.fillText(`${num}  भा.रे. IR`, x, yOf(1.55, H)); s.font = '600 13px "Nirmala UI", "Segoe UI", sans-serif'; s.fillText('गाज़ियाबाद · GZB', W * 0.62, yOf(1.5, H));
+    s.font = 'bold 25px "Segoe UI", sans-serif'; s.fillStyle = lc.band; s.textAlign = 'center'; s.fillText(lc.label, W / 2, yOf(1.42, H));
+    s.font = '700 17px "Nirmala UI", "Segoe UI", sans-serif'; for (const x of [W * 0.2, W * 0.8]) s.fillText(`${num}  भा.रे. IR`, x, yOf(1.42, H)); s.font = '600 13px "Nirmala UI", "Segoe UI", sans-serif'; s.fillText('गाज़ियाबाद · GZB', W * 0.62, yOf(1.42, H));
     s.fillStyle = '#20242b'; s.fillRect(0, H - 12, W, 12);
   };
 }
@@ -262,7 +263,7 @@ function carDetail(key, o) {
   // underframe: sole bars, brake pipes, equipment boxes and tanks between the bogies
   g.under.push(box(L * 0.96, 0.22, 0.12, 0, FLOOR - 0.05, 1.42), box(L * 0.96, 0.22, 0.12, 0, FLOOR - 0.05, -1.42));
   for (const z of [-0.95, 0.95]) g.under.push(cylX(0.03, L * 0.92, 0, 1.0, z, 6));
-  const span = half - (o.loco ? 4.6 : 3.9) - 1.4;
+  const span = Math.max(o.loco ? 0.7 : -9, half - (o.loco ? 4.6 : 3.9) - 1.4);
   if (o.loco === 'electric') { g.under.push(box(span * 1.4, 0.85, 2.3, 0, FLOOR - 0.45, 0)); for (const x of [-span * 0.85, span * 0.85]) g.under.push(cylX(0.32, 1.6, x, 0.9, 0.8, 14), cylX(0.32, 1.6, x, 0.9, -0.8, 14)); }
   else if (o.loco === 'diesel') { g.under.push(box(span * 1.6, 1.0, 2.6, 0, FLOOR - 0.15, 0)); g.yellow.push(box(0.3, 0.3, 0.05, span * 0.5, 1.0, 1.32)); }
   else if (o.prof !== 'toy') for (let x = -span; x < span - 0.6;) { const w = 0.8 + rnd() * 1.8, kind = rnd();
@@ -369,7 +370,7 @@ function car({ prof, len, tex, face, end, glossy, noseF = 0, noseB = 0, noseKind
       if (i === 0) pans.push(new THREE.Vector3(x - 0.1, top + 1.35, 0)); }); }
   grp.add(detail, low);
   grp.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  if (room !== ROOM.none) { const sp = spill(), k = noseF > 5 || noseB > 5 ? 0.66 : 1; for (const g of [sp.a, sp.b]) { const m = new THREE.Mesh(g, sp.mat); m.scale.x = len * k; m.position.x = noseF > 5 ? -len * 0.17 : noseB > 5 ? len * 0.17 : 0; m.userData.spill = true; m.renderOrder = 4; detail.add(m); } }
+  if (room !== ROOM.none) { const sp = spill(), k = noseF > 5 || noseB > 5 ? 0.66 : 1; for (const g of [sp.a, sp.b]) { const m = new THREE.Mesh(g, room >= ROOM.acSleeper && room <= ROOM.sleeper ? sp.sleep : sp.mat); m.scale.x = len * k; m.position.x = noseF > 5 ? -len * 0.17 : noseB > 5 ? len * 0.17 : 0; m.userData.spill = true; m.renderOrder = 4; detail.add(m); } }
   grp.userData = { len, mats: [mat, capMatF, capMatB], cab: cabF || cabB, cabF, cabB, detail, low, pans, bogies: detail.children.filter(m => m.userData.bx != null), icf: bogie === 'icf' };
   return grp;
 }
@@ -397,8 +398,8 @@ function doorRiders(len, sideZ, seed) {
 function dressCar(o, L, l, i, { kind, body, base, last }) {
   const len = o.userData.len, half = len / 2, S = shared(), D = o.userData.detail, own = (g, m) => { if (!g) return; const x = new THREE.Mesh(g, m); x.userData.own = true; x.receiveShadow = true; D.add(x); return x; };
   const both = (key, x, y, h) => [{ key, x, y, h }, { key, x: -x, y, h }], list = [], nose = body === 'vb' && /DTC/.test(l), name = L.name(l), k = body === 'dd' ? 1.425 : 1, Y = y => body === 'dd' ? 0.9 + (y - 1.15) * k : y;
-  if (!nose) { list.push(...both('l' + l, half - 1.9, Y(3.3), 0.34)); if (name) list.push(...both('n' + name, half - 5.4, Y(3.32), 0.3)); list.push(...both('c' + i, half - 4.6, Y(1.36), 0.2)); }
-  if (kind !== 'emu') list.push({ key: 'ir', x: 0, y: Y(1.36), h: 0.2 });
+  if (!nose) { list.push(...both('l' + l, half - 1.9, Y(3.3), 0.34)); if (name) list.push(...both('n' + name, half - 5.4, Y(3.32), 0.3)); list.push(...both('c' + i, body === 'dd' ? half - 8.4 : half - 4.6, Y(body === 'dd' ? 3.33 : 1.36), 0.2)); }
+  if (kind !== 'emu' && body !== 'dd') list.push({ key: 'ir', x: 0, y: Y(1.36), h: 0.2 });
   if (/^(GS|SLR)/.test(l)) list.push(...both('stripes', half - 0.82, Y(3.33), 0.3));
   if (/^EOG|^VP|^PC/.test(l) === false && !nose && kind !== 'emu' && body === 'icf') list.push({ key: 'board', x: 0, y: 1.83, h: 0.32, off: 0.035 });
   if (last) list.push({ key: 'X', end: -half - 0.03, z: 0, y: 2.55, h: 1.7 }, { key: 'LV', end: -half - 0.05, z: -1.12, y: 1.62, h: 0.36 });
@@ -433,8 +434,9 @@ export function buildTrain(clsKey, { focus = false, info = null } = {}) {
   } else {
     const lk = c.loco, lc = LOCOS[lk] || LOCOS.wap7, lface = faceTexture(`loco-${lk}`, lc.body, lc.band, lc.stripe, 'loco', locoNo(lc)), toy = c.kind === 'toy', hood = lc.cab === 'hood';
     diesel = hood || lk === 'zdm';
-    const aero = lc.cab === 'aero', loco = w => car({ wheel: w, dirt: 0.75, wob: 0.6, aero, prof: toy ? 'toy' : hood ? 'hood' : 'loco', len: toy ? 6.5 : lc.len, tex: bodyTexture(`loco-${lk}`, locoArt(lc), '#5d636d', { roofRibs: 0, rough: 120, post: aero ? mask(1, lc.len, 3, 0.1, 0.78, lc.body) : null }), face: lface, cabF: true, cabB: true, noseF: lc.cab === 'aero' ? 3 : 1.4, noseB: 1.4, noseKind: lc.cab === 'aero' ? 'vb' : 'cab', bogie: toy ? 'icf' : 'loco', pan: !toy && !diesel ? 2 : 0, buffers: !toy, loco: toy ? 'diesel' : diesel ? 'diesel' : 'electric', key: `loco-${lk}` });
-    add(loco(wheel), 1.1);
+    const aero = lc.cab === 'aero', loco = w => car({ wheel: w, dirt: 0.75, wob: 0.6, aero, prof: hood ? 'hood' : 'loco', len: toy ? 6.5 / TOY : lc.len, tex: bodyTexture(`loco-${lk}`, locoArt(lc), '#5d636d', { roofRibs: 0, rough: 120, post: aero ? mask(1, lc.len, 3, 0.1, 0.78, lc.body) : null }), face: lface, cabF: true, cabB: true, noseF: lc.cab === 'aero' ? 3 : 1.4, noseB: 1.4, noseKind: lc.cab === 'aero' ? 'vb' : 'cab', bogie: toy ? 'icf' : 'loco', pan: !toy && !diesel ? 2 : 0, buffers: !toy, loco: toy ? 'diesel' : diesel ? 'diesel' : 'electric', key: `loco-${lk}` });
+    const head = loco(wheel); if (toy) { head.scale.setScalar(TOY); head.userData.len = 6.5; }     // the narrow-gauge loco is the same build at two-thirds size
+    add(head, toy ? 0.7 : 1.1);
     for (const [i, l] of labels.entries()) { const acCoach = /^(A|B|H|C|E|G|D)\d|EOG/.test(l) && !toy, lhb = c.body === 'lhb';
       add(car({ prof: toy ? 'toy' : c.body === 'dd' ? 'dd' : 'coach', len: toy ? LEN.toy : LEN[c.body] || LEN.icf, wheel, room: roomOf(l), dirt: clsKey === 'parcel' ? 1.2 : lhb ? 0.55 : 1, wob: lhb ? 0.35 : 0.9, tex: bodyTexture(`${clsKey}-${kindOf(l)}`, coachArt(c, l, c.body, 'loco'), L.roof, { roofRibs: lhb ? 0 : 42, rough: lhb ? 120 : 150 }), end, glossy: lhb,
         roof: toy ? 'none' : acCoach ? 'ac' : lhb ? 'water' : 'vent', bogie: lhb || c.body === 'dd' ? 'lhb' : 'icf', buffers: !lhb && !toy, key: `${c.body}-${acCoach ? 'ac' : 'n'}-${l.replace(/\d+/g, '')}` })); dressed.push([out.at(-1).obj, l, i, c.body, i === labels.length - 1 && !c.push]); }
@@ -446,13 +448,13 @@ export function buildTrain(clsKey, { focus = false, info = null } = {}) {
   out.forEach((x, i) => { const nx = out[i + 1]; if (!nx || x.obj.userData.cabB || nx.obj.userData.cabF || /toy/.test(clsKey)) return;
     const b = new THREE.Mesh(S.bellows, S.mats.rubber); b.position.x = -x.len / 2; b.scale.x = x.gap + 0.1; b.castShadow = true; x.obj.userData.detail.add(b); });
   // lamps: twin headlights and ditch lights at the front, a flashing red tail lamp at the back
-  const f0 = out[0].obj, slick = c.kind === 'vb' || LOCOS[c.loco]?.cab === 'aero' && c.kind === 'loco', lead = out[0].len / 2 + (slick ? 0 : 0.09), lampGeo = new THREE.SphereGeometry(0.12, 14, 10).scale(0.4, 1, 1);
-  const hood = LOCOS[c.loco]?.cab === 'hood' && c.kind === 'loco', toyT = c.kind === 'toy', top = slick ? 2.0 : toyT ? 2.5 : hood ? 3.64 : 3.78, lz = slick ? 0.5 : 0.2;
-  for (const [y, z] of [[top, -lz], [top, lz], [1.55, hood ? -0.74 : toyT ? -0.7 : slick ? -0.86 : -1.05], [1.55, hood ? 0.74 : toyT ? 0.7 : slick ? 0.86 : 1.05]]) { const m = new THREE.Mesh(lampGeo, S.mats.lamp); m.position.set(lead, y, z); f0.add(m); }
+  const f0 = out[0].obj, slick = c.kind === 'vb' || LOCOS[c.loco]?.cab === 'aero' && c.kind === 'loco', lead = out[0].len / 2 / (c.kind === 'toy' ? TOY : 1) + (slick ? 0 : 0.09), lampGeo = new THREE.SphereGeometry(0.12, 14, 10).scale(0.4, 1, 1);
+  const hood = LOCOS[c.loco]?.cab === 'hood' && c.kind === 'loco', top = slick ? 2.0 : hood ? 3.64 : 3.78, lz = slick ? 0.5 : 0.2;
+  for (const [y, z] of [[top, -lz], [top, lz], [1.55, hood ? -0.74 : slick ? -0.86 : -1.05], [1.55, hood ? 0.74 : slick ? 0.86 : 1.05]]) { const m = new THREE.Mesh(lampGeo, S.mats.lamp); m.position.set(lead, y, z); f0.add(m); }
   const lastCar = out.at(-1), tail = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), S.mats.tail.clone()); tail.position.set(-lastCar.len / 2 - 0.08, 1.6, 0.7); lastCar.obj.add(tail);
   // headlight beam: a soft cone of light, visible at night and in fog
   const beam = new THREE.Mesh(beamGeo(), beamMat()); beam.position.set(lead + 0.2, top - 0.2, 0); beam.renderOrder = 5; f0.add(beam);
-  const stacks = diesel ? out.filter(x => x.obj.userData.cab || /toy/.test(clsKey)).slice(0, 1).map(x => ({ car: x.obj, pos: new THREE.Vector3(-x.len * 0.06, (x.obj.userData.len < 8 ? 2.9 : 4.5), 0) })) : [];
+  const stacks = diesel ? out.filter(x => x.obj.userData.cab || /toy/.test(clsKey)).slice(0, 1).map(x => ({ car: x.obj, pos: new THREE.Vector3(-x.len * 0.06, 4.5, 0) })) : [];
   const pans = out.flatMap(x => x.obj.userData.pans.map(p => ({ car: x.obj, pos: p })));
   const group = new THREE.Group(); out.forEach(x => group.add(x.obj));
   return { group, cars: out, length, cls: clsKey, beam, tail, stacks, pans, diesel, letters: L_, wheels: [wheel, wheelBack],
@@ -483,4 +485,4 @@ void main() {
 }
 
 // Night factor 0..1 lights the windows and lamps
-export function setNight(train, k) { spill().mat.opacity = k * 0.5; for (const x of train.cars) for (const m of x.obj.userData.mats) m.emissiveIntensity = k * 0.75; }
+export function setNight(train, k) { for (const x of train.cars) for (const m of x.obj.userData.mats) m.emissiveIntensity = k * 0.75; }

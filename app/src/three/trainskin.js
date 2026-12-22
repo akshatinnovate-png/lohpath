@@ -152,9 +152,12 @@ export function spill() {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   const quad = s => new THREE.PlaneGeometry(1, 4.2).rotateX(-Math.PI / 2).rotateY(s < 0 ? Math.PI : 0).translate(0, 0.02, 0);
   const a = quad(-1).translate(0, 0, -3.75), b = quad(1).translate(0, 0, 3.75);
-  SPILL = { a, b, mat: new THREE.MeshBasicMaterial({ map: t, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }) };
+  const mat = () => new THREE.MeshBasicMaterial({ map: t, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 });
+  SPILL = { a, b, mat: mat(), sleep: mat() };       // sleeping coaches go dark after 22:00, and so does the ballast beside them
   return SPILL;
 }
+
+export function setSpill(night) { const s = spill(), h = skinU.hour.value; s.mat.opacity = night * 0.38; s.sleep.opacity = night * (h >= 22 || h < 5.5 ? 0.03 : 0.38); }
 
 // ---------- lettering ----------
 const HI = { NDLS: 'नई दिल्ली', DLI: 'दिल्ली', NZM: 'हज़रत निज़ामुद्दीन', ANVT: 'आनंद विहार', DEE: 'दिल्ली सराय रोहिल्ला', CSMT: 'मुंबई सीएसएमटी', MMCT: 'मुंबई सेंट्रल', BDTS: 'बांद्रा टर्मिनस', LTT: 'लोकमान्य तिलक ट.', PUNE: 'पुणे', HWH: 'हावड़ा', SDAH: 'सियालदह', KOAA: 'कोलकाता', PNBE: 'पटना', LKO: 'लखनऊ', LJN: 'लखनऊ',

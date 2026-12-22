@@ -12,7 +12,7 @@ import { Frame, tileOf, sun, rng } from './geo.js';
 import { Dem, satellite } from './dem.js';
 import { TrackPath, resample, profile, TrackField, buildTrack, buildPlatforms } from './track.js';
 import { buildTrain, setNight, DETAIL_DIST, beamUniforms } from './trainmodel.js';
-import { skinU } from './trainskin.js';
+import { skinU, setSpill } from './trainskin.js';
 import { climate, PRESETS, describe, wetU, wettable, Rain, RainShafts, Lightning, fogTheSky, skyU, cloudU, CLOUD_SHADOW } from './weather.js';
 import { NightSky } from './sky.js';
 import { TrainFx } from './fx.js';
@@ -326,7 +326,7 @@ export class View3D {
     this.#refreshTrains(false);
     const nowT = performance.now(), dt = Math.min(0.1, (nowT - this.lastT) / 1000); this.lastT = nowT;
     const night = this.#light(ms, dt), trains = this.#placeTrains(ms, night, dt), w = this.wx, day = 1 - night;
-    skinU.hour.value = this.lightMode === 'real' ? istParts(ms).sec / 3600 : this.lightMode === 'day' ? 12 : 21; skinU.dayl.value = day;
+    skinU.hour.value = this.lightMode === 'real' ? istParts(ms).sec / 3600 : this.lightMode === 'day' ? 12 : 21; skinU.dayl.value = day; setSpill(night);
     this.rain.update(dt, this.camera.position, w.rain, 0.2 + 0.8 * day + 3 * this.bolt.flash);
     this.shafts.update(dt, this.camera, Math.max(w.storm, w.rain * 0.8, this.wx.season === 'monsoon' || this.wxT.season === 'monsoon' ? THREE.MathUtils.smoothstep(w.cloud, 0.55, 0.9) * 0.7 : 0) * (1 - w.fog) * (0.25 + 0.75 * day), { x: 3, y: 1 }, this.world.height, this.scene.fog.color);
     const strike = this.bolt.update(dt, this.camera, w.storm, this.world.height); if (strike) this.sound.thunder(strike.dist);
