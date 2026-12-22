@@ -456,8 +456,8 @@ export class View3D {
   // where the position comes from: a live report and its age, or the timetable alone
   #source(no) {
     const r = this.ctx.live?.()?.rec.get(no), min = r ? Math.max(0, Math.round((Date.now() - r.at) / 60000)) : 0;
-    if (r && this.ctx.clock.live && min < 180) return `live · reported ${min < 1 ? 'just now' : min < 60 ? min + ' min ago' : Math.floor(min / 60) + ' h ago'}`;
-    return this.ctx.hasKey?.() ? 'timetable estimate · no live report yet' : 'timetable estimate · no live key';
+    if (r && this.ctx.clock.live && min < 180) return `live · reported ${min < 1 ? 'just now' : min < 60 ? min + ' min ago' : Math.floor(min / 60) + ' h ago'}${r.diverted ? ' · diverted, shown on its normal route' : ''}`;
+    return `timetable estimate · ${this.ctx.liveWhy?.() || 'no live report yet'}`;
   }
   #ui(ms, fm, trains) {
     const t = fm?.t || this.net.byNo.get(this.focus);

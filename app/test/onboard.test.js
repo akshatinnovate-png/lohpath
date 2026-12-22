@@ -67,7 +67,6 @@ test('the live scheduler asks about the opened train first, keeps to the budget,
   f.last -= 3000; await f.step(want, st); assert.deepEqual(asked, ['11111', '22222'], 'then a visible train');
   f.last -= 3000; await f.step(want, st); assert.equal(asked.length, 2, 'both fresh: nothing to ask');
   assert.equal(f.fresh('11111').min, 3);
-  const g = new LiveFeed({ api, net: n }); g.tokens = 0; g.lastStep = Date.now(); await g.step(want, { liveKey: 'k', livePlan: 500 });
-  assert.equal(asked.length, 2, 'no tokens: waits');
+  const g = new LiveFeed({ api, net: n }), rest = { ...want, selected: null }; g.tokens = 0; g.lastStep = Date.now(); await g.step(rest, { liveKey: 'k', livePlan: 30000 }); assert.equal(asked.length, 2, 'no budget left: other trains wait');
   await new LiveFeed({ api, net: n }).step(want, { liveKey: '', livePlan: 500 }); assert.equal(asked.length, 2, 'no key: never asks');
 });

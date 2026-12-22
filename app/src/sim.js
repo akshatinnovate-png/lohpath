@@ -55,6 +55,8 @@ export class Network {
   state(t, ms, start) {
     const p = istParts(ms), live = this.delay.get(t.no), maxDl = Math.max(0, (live?.min || 0) * 60);
     const dates = start ? [start] : Array.from({ length: Math.ceil((t.last + maxDl) / DAY) + 1 }, (_, k) => addDays(p.date, -k));
+    // long trains have two runs on the way at once: stay with the one we have a live report for until it finishes
+    if (!start && live?.run && dates.includes(live.run)) dates.unshift(live.run);
     for (const date of dates) {
       if (!this.runsOn(t, date)) continue;
       const dl = live && (!live.run || live.run === date) ? live.min * 60 : 0; // a live delay belongs to one run

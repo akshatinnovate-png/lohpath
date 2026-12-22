@@ -125,6 +125,7 @@ function drawRoute(t, s) {
 }
 const delayTxt = d => d == null ? '' : Math.abs(d) < 1 ? 'On time' : d > 0 ? `+${Math.round(d)}m` : `${Math.round(d)}m`;
 let lastSeg = -1;
+let lastSrc = '';
 function renderTrain(full) {
   const t = net.byNo.get(S.sel), s = stateOf(S.sel), c = cls(t.cls), from = net.stations[t.st[0]], to = net.stations[t.st.at(-1)];
   const total = net.routeLen(t), done = s ? net.along(s) : 0, pct = Math.min(100, 100 * done / total), lv = live.fresh(t.no, 3 * 3600e3), lvRun = lv && (!lv.run || lv.run === s?.run) ? lv : null;
@@ -138,6 +139,7 @@ function renderTrain(full) {
     $('#d-prog').style.width = pct + '%'; $('#d-knob').style.left = pct + '%'; $('#d-km').textContent = `${Math.round(done / 1000).toLocaleString('en-IN')} of ${Math.round(total / 1000).toLocaleString('en-IN')} km`;
     if (next) { $('#d-next').textContent = next.name; $('#d-eta').textContent = `${fmtTime(nextT)} · in ${fmtIn(inMin)}`; }
     if (onb) $('#d-gps').innerHTML = gpsLine(s);
+    const src = sourceLine(t, lvRun, onb); if (src !== lastSrc) $('#d-src').innerHTML = lastSrc = src;
     return;
   }
   const status = !s ? (nextRun(t) || 'Not running now') : s.phase === 'ready' ? `Departs ${fmtTime(t.dep[0])}` : s.phase === 'arrived' ? 'Arrived' : '';
@@ -162,7 +164,7 @@ function renderTrain(full) {
     <button id="d-board" class="${onb ? 'on' : ''}">${onb ? 'On board ✓' : "I'm on this train"}</button>
     <button id="d-3d" class="primary">Ride 3D</button>
   </div>
-  <div class="src">${sourceLine(t, lvRun, onb)}</div>
+  <div class="src" id="d-src">${lastSrc = sourceLine(t, lvRun, onb)}</div>
   <div class="tabs">${['stops', 'coaches', 'stats', 'history'].map(k => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${{ stops: 'Stops', coaches: 'Coaches', stats: 'Stats', history: 'History' }[k]}</button>`).join('')}</div>
   <div class="tab">${S.tab === 'stops' ? stopsTab(t, s) : S.tab === 'coaches' ? coachesTab(t) : S.tab === 'history' ? ui.historyTab(t) : statsTab(t, s)}</div>`;
   $('#d-close').onclick = () => ui.closeSheet();
@@ -181,11 +183,11 @@ const runDate = r => new Date(Date.UTC(Math.floor(r / 1e4), Math.floor(r / 100) 
 function secsIntoRun(run) { const base = Date.UTC(Math.floor(run / 1e4), Math.floor(run / 100) % 100 - 1, run % 100) - 5.5 * 3600e3; return (now() - base) / 1000; }
 function nextRun(t) { const p = istParts(now()); for (let k = 0; k < 8; k++) { const d = new Date(Date.UTC(Math.floor(p.date / 1e4), Math.floor(p.date / 100) % 100 - 1, p.date % 100 + k)), ds = d.getUTCFullYear() * 1e4 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
   if (net.runsOn(t, ds) && (k > 0 || p.sec < t.dep[0])) return `Next run ${k ? d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'today'} ${fmtTime(t.dep[0])}`; } return 'No run in the next week'; }
-function sourceLine(t, live, onb) {
+function sourceLine(t, rec, onb) {
   if (onb) return 'Position from your GPS only · works with no internet';
-  if (live) return `<span class="dot" style="display:inline-block"></span> Live · ${esc(live.src)} · ${new Date(live.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
-  if (S.settings.offline) return 'Offline · timetable estimate';
-  return S.settings.liveKey ? 'Timetable estimate · waiting for a live report' : 'Timetable estimate · add a live data key in Settings';
+  if (rec) return `<span class="dot" style="display:inline-block"></span> Live · ${esc(rec.src)} · reported ${new Date(rec.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}${rec.diverted ? `<br>Diverted${rec.diverted === true ? '' : ', last near ' + esc(rec.diverted)} · drawn on its normal route` : ''}`;
+  if (S.settings.offline) return `Timetable estimate · offline mode is on${S.settings.liveKey ? ' <button class="btn" data-golive>Go live</button>' : ''}`;
+  return S.settings.liveKey ? `Timetable estimate · ${esc(live.paused || 'asking RailRadar…')}` : 'Timetable estimate · add a live data key in Settings';
 }
 function gpsLine(s) { if (!s?.gps) return 'Waiting for a GPS fix · showing the timetable position'; return s.estimating ? `No signal for ${Math.round(s.gpsAge)} s · estimating from last speed` : `Fix ${Math.round(s.gpsAge)} s ago · ${Math.round(s.offTrack)} m from track`; }
 function stopsTab(t, s) {
@@ -236,6 +238,9 @@ function showStation(code) {
 }
 
 // ---------- live data ----------
+document.addEventListener('click', async e => { if (!e.target.closest?.('[data-golive]')) return;
+  S.settings = await api('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ offline: false }) });
+  live.retry(); $('#pop').hidden = true; toast('Live data is on'); if (S.sel) renderTrain(true); });
 function liveStep() {
   if (!net || !S.settings.liveKey || S.settings.offline || !S.clock.live) return;
   const focus = document.body.classList.contains('in3d') && view3d?.focus || S.sel; // in 3D the followed train comes first
@@ -282,7 +287,7 @@ let view3d = null;
 async function open3d(no, station) {
   $('#v3load').hidden = false; $('#v3').hidden = false; $('#three').hidden = false;
   const { View3D } = await import('./three/view.js');
-  view3d = view3d || new View3D($('#three'), { net, pack, now, stateOf, setClock, clock: S.clock, toast, onboard: () => S.onboard, live: () => live, hasKey: () => !!S.settings.liveKey && !S.settings.offline });
+  view3d = view3d || new View3D($('#three'), { net, pack, now, stateOf, setClock, clock: S.clock, toast, onboard: () => S.onboard, live: () => live, liveWhy: () => S.settings.offline ? 'offline mode is on' : !S.settings.liveKey ? 'no live key' : live.paused || 'asking RailRadar…' });
   document.body.classList.add('in3d'); await (station ? view3d.openStation(station) : view3d.open(no));
 }
 function close3d() { view3d?.close(); $('#v3').hidden = true; $('#three').hidden = true; document.body.classList.remove('in3d'); }
@@ -314,10 +319,10 @@ function popover(which) {
 async function settingsPop(pop) {
   const st = S.settings, g = st.gps || {}, job = await api('api/offline').catch(() => ({}));
   pop.innerHTML = `<h3>Settings</h3>
-    <label><input type="checkbox" id="s-off" ${st.offline ? 'checked' : ''}> Offline mode: never use the internet</label>
-    <h4>Live train data</h4><p>Optional. A RailRadar API key adds live delays. Lohpath spreads your plan's requests over the month: first the train you open, then trains around you in 3D, then trains on screen.${live.usage ? ` Used ${live.usage.n} this month.` : ''}</p>
+    <h4>Live train data</h4><p>Optional. A RailRadar API key adds live delays. Lohpath spreads your plan's requests over the month: first the train you open, and on bigger plans the trains around it and on screen.${live.usage ? ` Used ${live.usage.n} this month.` : ''}</p>
     <label>Requests a month on your plan <select id="s-plan">${[[500, 'Free · 500'], [30000, 'Developer · 30,000'], [100000, 'Growth · 100,000']].map(([v, n]) => `<option value="${v}" ${+(st.livePlan || 500) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <input type="password" id="s-key" placeholder="${st.liveKey ? 'Key saved (' + esc(st.liveKey) + ')' : 'RailRadar API key'}">
+    <p id="s-kstat">${st.offline && st.liveKey ? 'Not live: offline mode is on. <button class="btn" data-golive>Go live</button>' : st.liveKey ? esc(live.paused ? 'Last request: ' + live.paused : live.usage ? 'Working' : '') : ''}</p>
     <h4>Satellite imagery</h4><p>Sentinel-2 is free at 10 m. For street-level detail use a licensed provider. Bhuvan imagery is owned by NRSC/ISRO and is for viewing only unless NRSC authorises other use in writing; they provide the service address, layer and key with that authorisation. The key stays on this PC and is never shown to the page.</p>
     <select id="s-imp">${Object.entries(st.providers || { sentinel: { name: 'Sentinel-2' } }).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('')}</select>
     <div id="s-imx"><input type="text" id="s-imurl" placeholder="Tile address with {z} {x} {y}, or WMS with {bbox} and {layer}" value="${esc(st.imagery?.url || '')}">
@@ -330,7 +335,7 @@ async function settingsPop(pop) {
     <div class="row" style="margin-top:8px"><input type="text" id="s-host" placeholder="Phone IP" value="${esc(g.host || '192.168.43.1')}"><input type="number" id="s-port" placeholder="Port" value="${esc(g.port || 50000)}"><input type="number" id="s-udp" placeholder="UDP port" value="${esc(g.udpPort || 10110)}"></div>
     <p id="s-gstat">Status: ${esc(S.gpsStatus)}${S.gpsFix ? ` · last fix ${S.gpsFix.lat.toFixed(4)}, ${S.gpsFix.lon.toFixed(4)}` : ''}</p>
     <p><button class="btn" id="s-demo">${demo.h ? 'Stop demo GPS' : 'Demo GPS on the selected train'}</button></p>
-    <h4>Offline maps</h4><p>Download terrain and satellite imagery for the map view (zoom 3–9, about 250 MB) and for 3D along the selected train's route.</p>
+    <h4>Offline</h4><label><input type="checkbox" id="s-off" ${st.offline ? 'checked' : ''}> Offline mode: never use the internet (also stops live delays)</label><p>Download terrain and satellite imagery for the map view (zoom 3–9, about 250 MB) and for 3D along the selected train's route.</p>
     <p><button class="btn" id="s-dl-india">All India, map detail</button> <button class="btn" id="s-dl-route" ${S.sel ? '' : 'disabled'}>Selected train's route, 3D detail</button></p>
     <p id="s-job">${job.running ? `Downloading ${job.done} of ${job.total}…` : job.total ? `Last download: ${job.done - job.failed} of ${job.total} tiles` : ''}</p>
     <p><button class="btn primary" id="s-save">Save</button></p>`;
@@ -346,8 +351,8 @@ async function settingsPop(pop) {
     $('#s-imres').textContent = r.ok ? `Working · zoom ${r.zoom} tile received` : r.note === 'placeholder' ? 'Not working · the provider answered "data not available" (this address needs NRSC authorisation, or has no imagery here)' : `Not working · ${r.status ? 'server answered ' + r.status + (r.status === 401 || r.status === 403 ? ' (needs authorisation or a key)' : '') : r.error || 'no answer'}`;
     if (r.ok) { M.setImagery(S.settings.imageryInfo); window.__imagery = S.settings.imageryInfo; updateCredit(); } };
   $('#s-save').onclick = async () => { const body = { imagery: imBody(), offline: $('#s-off').checked, livePlan: +$('#s-plan').value, gps: { kind: $('#s-gk').value, host: $('#s-host').value.trim(), port: +$('#s-port').value, udpPort: +$('#s-udp').value } };
-    if ($('#s-key').value.trim()) body.liveKey = $('#s-key').value.trim();
-    S.settings = await api('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); M.setImagery(S.settings.imageryInfo); window.__imagery = S.settings.imageryInfo; updateCredit(); toast('Settings saved'); pop.hidden = true; };
+    if ($('#s-key').value.trim()) { body.liveKey = $('#s-key').value.trim(); body.offline = false; }   // adding a key means you want live data
+    S.settings = await api('api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); M.setImagery(S.settings.imageryInfo); window.__imagery = S.settings.imageryInfo; updateCredit(); if (body.liveKey) live.retry(); toast(body.liveKey ? 'Key saved · open a running train to see its live delay' : 'Settings saved'); pop.hidden = true; };
   $('#s-demo').onclick = () => { if (demo.h) { demo.stop(); toast('Demo GPS stopped'); } else if (!S.sel) toast('Open a running train first'); else { demo.start(S.sel); boardTrain(S.sel); toast('Demo GPS: replaying this train with noise and tunnels'); } pop.hidden = true; };
   const dl = body => api('api/offline', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(() => { toast('Download started; it continues in the background'); pop.hidden = true; });
   $('#s-dl-india').onclick = () => dl({ bbox: [68, 6.5, 97.5, 37.2], zooms: [3, 4, 5, 6, 7, 8, 9], sources: ['terrain', 'satellite'] });

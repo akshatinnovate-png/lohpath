@@ -93,11 +93,15 @@ export function createServer({ root, pack, data }) {
       // keep within the plan's monthly requests (counted here, reset each calendar month in IST)
       const month = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 7);
       if (settings.usage?.month !== month) settings.usage = { month, n: 0 };
-      if (settings.usage.n >= (settings.livePlan || 500)) return json({ error: 'monthly requests used up', usage: settings.usage }, 429);
+      if (settings.usage.n >= (settings.livePlan || 500) && Date.now() - (settings.usage.at || 0) < 6 * 3600e3) return json({ error: 'monthly requests used up', usage: settings.usage }, 429);
       const no = (u.searchParams.get('no') || '').replace(/[^0-9A-Za-z]/g, ''), date = /^\d{4}-\d{2}-\d{2}$/.test(u.searchParams.get('date') || '') ? u.searchParams.get('date') : '';
-      settings.usage.n++; clearTimeout(saveUsage.h); saveUsage.h = setTimeout(saveUsage, 5000);
-      const r = await fetch(`https://api.railradar.in/v1/trains/${no}/live${date ? '?date=' + date : ''}`, { headers: { authorization: `Bearer ${settings.liveKey}` }, signal: AbortSignal.timeout(15000) }).catch(e => ({ ok: false, status: 502, json: async () => ({ error: String(e) }) }));
-      const body = await r.json().catch(() => ({})); return json({ ...body, usage: settings.usage }, r.status || 502);
+      settings.usage.n++; settings.usage.at = Date.now(); clearTimeout(saveUsage.h); saveUsage.h = setTimeout(saveUsage, 5000);
+      const r = await fetch(`https://api.railradar.in/v1/trains/${no}/live?includeCoordinates=true${date ? '&date=' + date : ''}`, { headers: { authorization: `Bearer ${settings.liveKey}` }, signal: AbortSignal.timeout(15000) }).catch(e => ({ ok: false, status: 502, json: async () => ({ error: String(e) }) }));
+      const body = await r.json().catch(() => ({})); 
+      // RailRadar's own count is the true one: the same key may be used elsewhere, and its month starts on the billing day
+      const lim = +r.headers?.get('x-ratelimit-limit-month'), left = r.headers?.get('x-ratelimit-remaining-month');
+      if (lim > 0 && left != null) { settings.livePlan = lim; settings.usage.n = lim - +left; }
+      return json({ ...body, usage: settings.usage, plan: settings.livePlan }, r.status || 502);
     }
     if (p === '/api/imagery-test') { // fetch one tile over New Delhi at the provider's top zoom and say what happened
       const im = imagery(), z = Math.min(im.max, 16), n = 2 ** z, x = Math.floor((77.209 + 180) / 360 * n), r = 28.6139 * Math.PI / 180, y = Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n);
